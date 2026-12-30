@@ -102,7 +102,7 @@ jobs:
           if ($proof -and $proof -ne "ci-kit/INSTALL-PROOF.md") { New-Item -ItemType Directory -Force ci-kit | Out-Null; Copy-Item -Force -LiteralPath $proof "ci-kit/INSTALL-PROOF.md"; Write-Host "staged proof $proof" }
           elseif (-not (Test-Path "ci-kit/INSTALL-PROOF.md")) {
             Write-Host "WARN INSTALL-PROOF.md absent everywhere; synthesizing minimal"
-            "# Install proof (synthesized in CI: original absent)`nSide-by-side only, copied save, rollback = delete folder. See CI-ID.txt/hashes-all.txt." | Out-File "ci-kit/INSTALL-PROOF.md"
+            "# Install proof (synthesized in CI: original absent)`nSide-by-side only, copied save, rollback = delete folder. See CI-ID.txt/hashes-all.txt." | Out-File -Width 4096 "ci-kit/INSTALL-PROOF.md"
           }
           $patchAbs = (Resolve-Path -LiteralPath $patch.Path).Path
           git -C src apply --check $patchAbs
@@ -342,7 +342,7 @@ jobs:
             $rel = $f.Substring($build.Length + 1)
             "$((Get-FileHash $f -Algorithm SHA256).Hash.ToLower())  $rel"
           }
-          $lines | Out-File hashes.txt
+          $lines | Out-File -Width 4096 hashes.txt
           # Flat staging: one unzip, no nested build/ci-kit navigation for Jack.
           if (Test-Path artifact) { Remove-Item -Recurse -Force artifact }
           New-Item -ItemType Directory -Force artifact | Out-Null
@@ -361,12 +361,16 @@ jobs:
             "deps_sha512 $env:DEPS_SHA512"
             "qt ${{ env.QT_VER }} ${{ env.QT_ARCH }} aqt ${{ env.AQT_VER }}"
             "run ${{ github.run_id }}/${{ github.run_attempt }}"
-          ) | Out-File CI-ID.txt
+          ) | Out-File -Width 4096 CI-ID.txt
           Copy-Item -Force hashes.txt artifact/; Copy-Item -Force CI-ID.txt artifact/
-          # Hash meta files too (hashes.txt itself excluded: self-reference).
-          Get-ChildItem artifact -Recurse -File | Where-Object { $_.Name -ne "hashes.txt" -and $_.Name -ne "hashes-all.txt" } | ForEach-Object {
+          # Run13: staged check threw on hashes.txt: shipped but excluded
+          # from hashes-all, so "unlisted". Only hashes-all excludes itself
+          # (self-reference); hashes.txt/CI-ID/proof/bridge all listed.
+          # -Width 4096 everywhere: default 80 wraps long osgPlugins paths,
+          # corrupting hash lines for the staged parser.
+          Get-ChildItem artifact -Recurse -File | Where-Object { $_.Name -ne "hashes-all.txt" } | ForEach-Object {
             "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.FullName.Substring((Resolve-Path artifact).Path.Length + 1))"
-          } | Out-File artifact/hashes-all.txt
+          } | Out-File -Width 4096 artifact/hashes-all.txt
       - name: Exercise staged package as an install (hashes + staged exe)
         shell: pwsh
         run: |
@@ -388,6 +392,7 @@ jobs:
           $listed = @{}
           foreach ($line in Get-Content (Join-Path $dest "hashes-all.txt")) {
             if ($line -match '^([0-9a-f]{64})\s+(.+)$') { $listed[$Matches[2]] = $Matches[1] }
+            elseif ($line.Trim()) { throw "hashes-all.txt unparseable line: $line" }
           }
           if ($listed.Count -eq 0) { throw "hashes-all.txt empty/unparseable" }
           foreach ($rel in $listed.Keys) {
@@ -402,6 +407,20 @@ jobs:
               throw "staged file not in hashes-all.txt: $rel"
             }
           }
+          # Audit: hashes.txt itself must parse + verify (width-wrap guard),
+          # no empty staged file, CI-ID carries rev+patch pin.
+          $hcount = 0
+          foreach ($line in Get-Content (Join-Path $dest "hashes.txt")) {
+            if ($line -match '^([0-9a-f]{64})\s+(.+)$') {
+              $hcount++; $f = Join-Path $dest $Matches[2]
+              if (-not (Test-Path $f)) { throw "hashes.txt lists missing file: $($Matches[2])" }
+              if ((Get-FileHash $f -Algorithm SHA256).Hash.ToLower() -ne $Matches[1]) { throw "hashes.txt mismatch: $($Matches[2])" }
+            } elseif ($line.Trim()) { throw "hashes.txt unparseable line: $line" }
+          }
+          if ($hcount -eq 0) { throw "hashes.txt empty/unparseable" }
+          Get-ChildItem $dest -Recurse -File | ForEach-Object { if ($_.Length -eq 0) { throw "staged empty file: $($_.FullName)" } }
+          $ciid = Get-Content (Join-Path $dest "CI-ID.txt") -Raw
+          if ($ciid -notmatch 'openmw_rev [0-9a-f]{40}' -or $ciid -notmatch 'patch_sha256 [0-9a-f]{64}') { throw "CI-ID.txt missing rev/patch pin" }
           & (Join-Path $dest "openmw.exe") --version
           if ($LASTEXITCODE) { throw "staged openmw.exe --version failed" }
       # Single artifact = one download/unzip for Jack (minimal clicks).

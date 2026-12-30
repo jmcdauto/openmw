@@ -60,7 +60,7 @@ diff --git a/apps/openmw/mwgui/draganddrop.cpp b/apps/openmw/mwgui/draganddrop.c
 index 6e41d47..0e413ee 100644
 --- a/apps/openmw/mwgui/draganddrop.cpp
 +++ b/apps/openmw/mwgui/draganddrop.cpp
-@@ -5,18 +5,36 @@
+@@ -5,18 +5,37 @@
  #include <MyGUI_ControllerManager.h>
  #include <MyGUI_Gui.h>
  
@@ -71,6 +71,7 @@ index 6e41d47..0e413ee 100644
 +#include "../mwbase/world.hpp"
  
  #include "../mwworld/class.hpp"
++#include "../mwmechanics/creaturestats.hpp"
  
 +#include "companionitemmodel.hpp"
 +#include "containeritemmodel.hpp"

@@ -56,7 +56,7 @@ index 4c1caea..59849b3 100644
          virtual MWGui::ConfirmationDialog* getConfirmationDialog() = 0;
          virtual MWGui::TradeWindow* getTradeWindow() = 0;
 diff --git a/apps/openmw/mwgui/companionitemmodel.cpp b/apps/openmw/mwgui/companionitemmodel.cpp
-index c438dbb..f3269f9 100644
+index c438dbb..1130b88 100644
 --- a/apps/openmw/mwgui/companionitemmodel.cpp
 +++ b/apps/openmw/mwgui/companionitemmodel.cpp
 @@ -2,19 +2,30 @@
@@ -86,7 +86,7 @@ index c438dbb..f3269f9 100644
 +            actor.getRefData().getLocals().setVarByInt(script, "minimumprofit", static_cast<int>(clamped));
          }
      }
-+    std::int64_t itemValue(const ItemStack& item, size_t count)
++    std::int64_t itemValue(const MWGui::ItemStack& item, size_t count)
 +    {
 +        return static_cast<std::int64_t>(item.mBase.getClass().getValue(item.mBase))
 +            * static_cast<std::int64_t>(count);
@@ -288,10 +288,20 @@ index 08ab7e7..41b95c0 100644
      protected:
          MWWorld::Ptr addItem(const ItemStack& item, size_t count, bool allowAutoEquip = true) override;
 diff --git a/apps/openmw/mwgui/draganddrop.cpp b/apps/openmw/mwgui/draganddrop.cpp
-index 6e41d47..37501d2 100644
+index 6e41d47..42f65ac 100644
 --- a/apps/openmw/mwgui/draganddrop.cpp
 +++ b/apps/openmw/mwgui/draganddrop.cpp
-@@ -10,6 +10,14 @@
+@@ -1,6 +1,9 @@
+ #include "draganddrop.hpp"
+ 
+ #include <algorithm>
++#include <chrono>
++#include <cstdint>
++#include <random>
+ 
+ #include <MyGUI_ControllerManager.h>
+ #include <MyGUI_Gui.h>
+@@ -10,6 +13,14 @@
  
  #include "../mwworld/class.hpp"
  
@@ -306,7 +316,7 @@ index 6e41d47..37501d2 100644
  #include "controllers.hpp"
  #include "inventorywindow.hpp"
  #include "itemview.hpp"
-@@ -28,25 +36,61 @@ namespace MWGui
+@@ -28,25 +39,61 @@ namespace MWGui
      {
      }
  
@@ -375,7 +385,7 @@ index 6e41d47..37501d2 100644
              ItemModel::ModelIndex newIndex = -1;
              for (size_t i = 0; i < playerModel->getItemCount(); ++i)
              {
-@@ -56,12 +100,20 @@ namespace MWGui
+@@ -56,12 +103,20 @@ namespace MWGui
                      break;
                  }
              }
@@ -399,7 +409,7 @@ index 6e41d47..37501d2 100644
          }
  
          if (playSound)
-@@ -92,43 +144,51 @@ namespace MWGui
+@@ -92,43 +147,51 @@ namespace MWGui
          MWBase::Environment::get().getWindowManager()->setDragDrop(true);
  
          mIsOnDragAndDrop = true;
@@ -469,7 +479,7 @@ index 6e41d47..37501d2 100644
      }
  
      void DragAndDrop::update()
-@@ -161,21 +221,67 @@ namespace MWGui
+@@ -161,21 +224,86 @@ namespace MWGui
              return;
          }
  
@@ -523,9 +533,28 @@ index 6e41d47..37501d2 100644
 +
 +    void DragAndDrop::bumpGeneration()
 +    {
-+        ++mGeneration;
-+        if (mGeneration == 0)
-+            ++mGeneration;
++        // Unguessable capability, not a counter: a sequential generation is
++        // predictable from any observed vanilla drag, letting another mod
++        // cancel/complete a Lua-started drag it never started. Randomised
++        // per bump, masked to exactly-representable Lua double range (<2^53),
++        // never 0 and never equal to the previous generation.
++        static std::uint64_t state = [] {
++            std::random_device rd;
++            const auto now = static_cast<std::uint64_t>(
++                std::chrono::steady_clock::now().time_since_epoch().count());
++            return (static_cast<std::uint64_t>(rd()) << 32) ^ rd() ^ now ^ 0x9e3779b97f4a7c15ULL;
++        }();
++        std::uint64_t next = 0;
++        do
++        {
++            // splitmix64
++            state += 0x9e3779b97f4a7c15ULL;
++            std::uint64_t z = state;
++            z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
++            z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
++            next = (z ^ (z >> 31)) & 0x1fffffffffffffULL; // < 2^53
++        } while (next == 0 || next == mGeneration);
++        mGeneration = next;
      }
  
      void DragAndDrop::finish()
@@ -542,7 +571,7 @@ index 6e41d47..37501d2 100644
          // since mSourceView doesn't get updated in drag()
          MWBase::Environment::get().getWindowManager()->getInventoryWindow()->updateItemView();
  
-@@ -186,6 +292,438 @@ namespace MWGui
+@@ -186,6 +314,447 @@ namespace MWGui
          }
  
          MWBase::Environment::get().getWindowManager()->setDragDrop(false);
@@ -607,7 +636,16 @@ index 6e41d47..37501d2 100644
 +                    kind = "corpse";
 +                }
 +                else
++                {
++                    // Identity is necessary, not sufficient: the open object
++                    // itself may be locked (relocked while open, script/Lua
++                    // forced the window). Locked chest B open != legitimate.
++                    // Cancel-return bypasses this gate, so returning an item
++                    // to a since-locked source still works via cancelDrag.
++                    if (object.getCellRef().getLockLevel() > 0)
++                        return false;
 +                    kind = "container";
++                }
 +                return true;
 +            }
 +            if (wm()->getMode() == GM_Companion && object == wm()->getOpenCompanionObject()
@@ -1096,7 +1134,7 @@ index 636d3be..7eac7e8 100644
      protected:
          MWWorld::Ptr addItem(const ItemStack& item, size_t count, bool allowAutoEquip = true) override;
 diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventorywindow.cpp
-index 5553d63..8143ca8 100644
+index 5553d63..ec17b81 100644
 --- a/apps/openmw/mwgui/inventorywindow.cpp
 +++ b/apps/openmw/mwgui/inventorywindow.cpp
 @@ -1,5 +1,6 @@
@@ -1338,7 +1376,7 @@ index 5553d63..8143ca8 100644
      }
  
      void InventoryWindow::onInventoryUpdate(const MWWorld::Ptr& ptr)
-@@ -1126,4 +1238,105 @@ namespace MWGui
+@@ -1126,4 +1238,108 @@ namespace MWGui
          mItemView->setActiveControllerWindow(active);
          WindowBase::setActiveControllerWindow(active);
      }
@@ -1363,6 +1401,9 @@ index 5553d63..8143ca8 100644
 +            if (!open.isEmpty() && open.getClass().isActor()
 +                && !open.getClass().getCreatureStats(open).isDead())
 +                return false; // pickpocket of a living NPC
++            if (!open.isEmpty() && !open.getClass().isActor()
++                && open.getCellRef().getLockLevel() > 0)
++                return false; // locked open container: doll gate parity with drag
 +        }
 +        return true;
 +    }

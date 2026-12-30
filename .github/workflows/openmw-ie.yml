@@ -99,7 +99,7 @@ jobs:
           # Proof doc is layout, never a verify failure: stage any copy,
           # else synthesize minimal (later steps require the file).
           $proof = @($all | Where-Object { [IO.Path]::GetFileName($_) -eq "INSTALL-PROOF.md" -and (Test-Path -LiteralPath $_) }) | Select-Object -First 1
-          if ($proof -and $proof -ne "ci-kit/INSTALL-PROOF.md") { Copy-Item -LiteralPath $proof "ci-kit/INSTALL-PROOF.md"; Write-Host "staged proof $proof" }
+          if ($proof -and $proof -ne "ci-kit/INSTALL-PROOF.md") { New-Item -ItemType Directory -Force ci-kit | Out-Null; Copy-Item -Force -LiteralPath $proof "ci-kit/INSTALL-PROOF.md"; Write-Host "staged proof $proof" }
           elseif (-not (Test-Path "ci-kit/INSTALL-PROOF.md")) {
             Write-Host "WARN INSTALL-PROOF.md absent everywhere; synthesizing minimal"
             "# Install proof (synthesized in CI: original absent)`nSide-by-side only, copied save, rollback = delete folder. See CI-ID.txt/hashes-all.txt." | Out-File "ci-kit/INSTALL-PROOF.md"
@@ -238,7 +238,7 @@ jobs:
           if ((Test-Path "$build/soft_oal.dll") -and -not (Test-Path "$build/OpenAL32.dll")) {
             Copy-Item "$build/soft_oal.dll" "$build/OpenAL32.dll"; Write-Host "renamed soft_oal.dll -> OpenAL32.dll"
           }
-          if (Test-Path "$qtRoot/plugins/platforms") { cp -Recurse "$qtRoot/plugins/platforms" $build }
+          if (Test-Path "$qtRoot/plugins/platforms") { New-Item -ItemType Directory -Force "$build/platforms" | Out-Null; Copy-Item -Recurse -Force "$qtRoot/plugins/platforms/*" "$build/platforms" }
           $env:QT_PLUGIN_PATH = "$qtRoot/plugins"
           $env:PATH = "$qtBin;$bin;$build;$env:PATH"
           # Run11 exact dependents (openmw-tests): name-check each in
@@ -289,6 +289,16 @@ jobs:
         run: |
           $build = "${{ github.workspace }}/build"
           $exe = "$build/openmw.exe"
+          # Run12: ctest PASSED 2/2, closure 41/0, packaging died 1s:
+          # Copy-Item platforms, build/platforms already exists (test step
+          # created it). Copy-Item -Recurse <dir> <parent> is NOT idempotent
+          # when <parent>/<dir> exists. Every directory copy below merges
+          # contents into a -Force-created destination instead; every file
+          # copy is -Force; artifact/ is wiped first so no stale file ships.
+          function CopyDirMerge($src, $destDir) {
+            New-Item -ItemType Directory -Force $destDir | Out-Null
+            Copy-Item -Recurse -Force "$src/*" $destDir
+          }
           if (-not (Test-Path $exe)) { throw "openmw.exe missing after build (no masking)" }
           $vcpkg = "${{ github.workspace }}/deps/vcpkg-x64-windows-${{ env.MSVC }}-${{ env.VCPKG_TAG }}/installed/x64-windows"
           $bin = "$vcpkg/bin"
@@ -312,11 +322,11 @@ jobs:
           # the staged/Jack copy dies 0xc0000135. Missing Qt = loud fail.
           $qtRoot = "${{ github.workspace }}/deps/Qt/${{ env.QT_VER }}/msvc2019_64"
           if (-not (Test-Path "$qtRoot/bin/Qt6Core.dll")) { throw "Qt6Core.dll missing in $qtRoot/bin" }
-          cp "$qtRoot/bin/*.dll" $build
-          if (Test-Path "$qtRoot/plugins/platforms") { cp -Recurse "$qtRoot/plugins/platforms" $build }
+          Copy-Item -Force "$qtRoot/bin/*.dll" $build
+          if (Test-Path "$qtRoot/plugins/platforms") { CopyDirMerge "$qtRoot/plugins/platforms" "$build/platforms" }
           $osg = Get-ChildItem $bin -Directory -Filter "osgPlugins-*"
           if (-not $osg) { throw "osgPlugins dir missing in deps bin" }
-          foreach ($d in $osg) { cp -Recurse $d.FullName $build }
+          foreach ($d in $osg) { CopyDirMerge $d.FullName "$build/$($d.Name)" }
           $osgDlls = Get-ChildItem $build -Recurse -Filter *.dll | Where-Object { $_.FullName -match "osgPlugins" }
           if (-not $osgDlls) { throw "no osgPlugins dlls copied" }
           $rootDlls = Get-ChildItem $build -Filter *.dll
@@ -334,11 +344,12 @@ jobs:
           }
           $lines | Out-File hashes.txt
           # Flat staging: one unzip, no nested build/ci-kit navigation for Jack.
+          if (Test-Path artifact) { Remove-Item -Recurse -Force artifact }
           New-Item -ItemType Directory -Force artifact | Out-Null
-          cp $exe artifact/; cp "$build/openmw.pdb" artifact/; cp $build/*.dll artifact/
-          if (Test-Path "$build/platforms") { cp -Recurse "$build/platforms" artifact/ }
-          foreach ($d in $osg) { cp -Recurse "$build/$($d.Name)" artifact/ }
-          cp ci-kit/INSTALL-PROOF.md artifact/; cp ci-kit/drag-bridge.lua artifact/
+          Copy-Item -Force $exe artifact/; Copy-Item -Force "$build/openmw.pdb" artifact/; Copy-Item -Force $build/*.dll artifact/
+          if (Test-Path "$build/platforms") { CopyDirMerge "$build/platforms" "artifact/platforms" }
+          foreach ($d in $osg) { CopyDirMerge "$build/$($d.Name)" "artifact/$($d.Name)" }
+          Copy-Item -Force ci-kit/INSTALL-PROOF.md artifact/; Copy-Item -Force ci-kit/drag-bridge.lua artifact/
           @(
             "openmw_rev $env:OPENMW_REV"
             "head_sha $env:HEAD_SHA"
@@ -351,9 +362,9 @@ jobs:
             "qt ${{ env.QT_VER }} ${{ env.QT_ARCH }} aqt ${{ env.AQT_VER }}"
             "run ${{ github.run_id }}/${{ github.run_attempt }}"
           ) | Out-File CI-ID.txt
-          cp hashes.txt artifact/; cp CI-ID.txt artifact/
+          Copy-Item -Force hashes.txt artifact/; Copy-Item -Force CI-ID.txt artifact/
           # Hash meta files too (hashes.txt itself excluded: self-reference).
-          Get-ChildItem artifact -Recurse -File | Where-Object Name -ne "hashes.txt" | ForEach-Object {
+          Get-ChildItem artifact -Recurse -File | Where-Object { $_.Name -ne "hashes.txt" -and $_.Name -ne "hashes-all.txt" } | ForEach-Object {
             "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.FullName.Substring((Resolve-Path artifact).Path.Length + 1))"
           } | Out-File artifact/hashes-all.txt
       - name: Exercise staged package as an install (hashes + staged exe)
@@ -366,12 +377,14 @@ jobs:
           $dest = Join-Path $env:RUNNER_TEMP "OpenMW-IE-test"
           if (Test-Path $dest) { Remove-Item -Recurse -Force $dest }
           New-Item -ItemType Directory -Force $dest | Out-Null
-          cp -Recurse artifact/* $dest
+          Copy-Item -Recurse -Force artifact/* $dest
           if (Test-Path (Join-Path $dest "artifact")) { throw "nested artifact dir in package" }
           foreach ($req in @("openmw.exe","openmw.pdb","INSTALL-PROOF.md","drag-bridge.lua","hashes.txt","hashes-all.txt","CI-ID.txt")) {
             if (-not (Test-Path (Join-Path $dest $req))) { throw "staged package missing $req" }
           }
           if (-not (Get-ChildItem $dest -Directory -Filter "osgPlugins-*")) { throw "staged package missing osgPlugins" }
+          if (-not (Test-Path (Join-Path $dest "platforms/qwindows.dll"))) { throw "staged package missing platforms/qwindows.dll (Qt plugin)" }
+          if (@(Get-ChildItem $dest -Filter *.dll).Count -lt 5) { throw "staged package too few root DLLs" }
           $listed = @{}
           foreach ($line in Get-Content (Join-Path $dest "hashes-all.txt")) {
             if ($line -match '^([0-9a-f]{64})\s+(.+)$') { $listed[$Matches[2]] = $Matches[1] }

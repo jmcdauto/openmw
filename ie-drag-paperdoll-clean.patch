@@ -12,10 +12,24 @@ index e1c614d..274f0f6 100644
      Bug #2708: Launcher: the position of disabled content files is not saved
      Bug #4749: Refraction in the water shader causes artifacts
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index e7dd12c..43a2e02 100644
+index e7dd12c..018b2ba 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -92,7 +92,7 @@ message(STATUS "Configuring OpenMW...")
+@@ -57,6 +57,13 @@ option(BUILD_OPENCS_TESTS       "Build OpenMW Construction Set tests" OFF)
+ option(BUILD_OPENMW_TESTS       "Build OpenMW tests" OFF)
+ option(PRECOMPILE_HEADERS_WITH_MSVC "Precompile most common used headers with MSVC (alternative to ccache)" ON)
+ 
++# Downstream CI: upstream never calls enable_testing(), so ctest found
++# zero tests even with BUILD_*_TESTS=ON. Enable before any test
++# subdirectory is added; registration below, after each test target.
++if (BUILD_COMPONENTS_TESTS OR BUILD_OPENCS_TESTS OR BUILD_OPENMW_TESTS)
++    enable_testing()
++endif()
++
+ set(OpenGL_GL_PREFERENCE LEGACY)  # Use LEGACY as we use GL2; GLNVD is for GL3 and up.
+ 
+ if (BUILD_LAUNCHER OR BUILD_OPENCS OR BUILD_WIZARD OR BUILD_OPENCS_TESTS)
+@@ -92,7 +99,7 @@ message(STATUS "Configuring OpenMW...")
  set(OPENMW_VERSION_MAJOR 0)
  set(OPENMW_VERSION_MINOR 52)
  set(OPENMW_VERSION_RELEASE 0)
@@ -24,6 +38,34 @@ index e7dd12c..43a2e02 100644
  set(OPENMW_POSTPROCESSING_API_REVISION 5)
  
  set(OPENMW_VERSION_COMMITHASH "")
+@@ -786,6 +793,13 @@ endif()
+ if (BUILD_COMPONENTS_TESTS)
+     add_subdirectory(apps/components_tests)
+ endif()
++if (BUILD_COMPONENTS_TESTS)
++    if (NOT TARGET components_tests)
++        message(FATAL_ERROR "BUILD_COMPONENTS_TESTS=ON but target components_tests missing; refusing zero-test ctest")
++    endif()
++    add_test(NAME components_tests COMMAND components_tests
++             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
++endif()
+ 
+ if (BUILD_BENCHMARKS)
+     add_subdirectory(apps/benchmarks)
+@@ -806,6 +820,13 @@ endif()
+ if (BUILD_OPENMW_TESTS)
+     add_subdirectory(apps/openmw_tests)
+ endif()
++if (BUILD_OPENMW_TESTS)
++    if (NOT TARGET openmw_tests)
++        message(FATAL_ERROR "BUILD_OPENMW_TESTS=ON but target openmw_tests missing; refusing zero-test ctest")
++    endif()
++    add_test(NAME openmw_tests COMMAND openmw_tests
++             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
++endif()
+ 
+ if (WIN32)
+     if (MSVC)
 diff --git a/apps/openmw/mwbase/windowmanager.hpp b/apps/openmw/mwbase/windowmanager.hpp
 index 4c1caea..59849b3 100644
 --- a/apps/openmw/mwbase/windowmanager.hpp

@@ -1716,7 +1716,7 @@ index 10b9400..b3142c6 100644
          InventoryTabsOverlay* mInventoryTabsOverlay;
  
 diff --git a/apps/openmw/mwlua/uibindings.cpp b/apps/openmw/mwlua/uibindings.cpp
-index ca23f4c..b589aa5 100644
+index ca23f4c..df974b7 100644
 --- a/apps/openmw/mwlua/uibindings.cpp
 +++ b/apps/openmw/mwlua/uibindings.cpp
 @@ -29,6 +29,8 @@
@@ -1785,7 +1785,7 @@ index ca23f4c..b589aa5 100644
 +                auto object = options.get<sol::optional<LObject>>("object");
 +                auto item = options.get<sol::optional<LObject>>("item");
 +                auto count = options.get<sol::optional<double>>("count");
-+                if (!object.has_value() || !item.has_value() || !validInt(count, 1, 2147483647) // gold stacks can exceed 1e6; stack count still gates)
++                if (!object.has_value() || !item.has_value() || !validInt(count, 1, 2147483647)) // gold stacks can exceed 1e6; stack count still gates
 +                    return dragResult(thisState, { false, "invalid-args", 0, 0 });
 +                return dragResult(thisState,
 +                    drag->startDragFromLua(object->ptr(), item->ptr(), static_cast<std::size_t>(*count)));

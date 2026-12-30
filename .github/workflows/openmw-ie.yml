@@ -1,0 +1,202 @@
+name: openmw-ie-clean
+# Layout in the fork (exact): this file at .github/workflows/openmw-ie.yml,
+# patch at ci-kit/ie-drag-paperdoll-clean.patch, root .gitattributes with
+# "*.patch -text" and "ci-kit/*.patch -text". Branch base must contain
+# OPENMW_REV as an ancestor; HEAD and deps hash are recorded in CI-ID.txt
+# (HEAD need not equal OPENMW_REV, but the exact HEAD is always recorded).
+# Dependency route mirrors upstream .github/workflows/windows.yml at that
+# revision (vcpkg deps pack + Qt/aqt + MSVC + Ninja).
+# Residual: actions are tag-pinned, not SHA-pinned; verify tags (esp.
+# gha-setup-ninja@v5) and SHA-pin before trusting a release build.
+on: [workflow_dispatch]
+permissions:
+  contents: read
+env:
+  OPENMW_REV: f5641620fc052991563a42dc4b79923d0ebf1097
+  PATCH_SHA256: 468661e235e47582e805488ea93716ac0060b526071a9c737386d39e71328237
+  MSVC: "2022"
+  AQT_VER: v3.1.15
+  QT_ARCH: win64_msvc2019_64
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - name: Verify base, patch pin, CRLF guard, apply
+        shell: pwsh
+        run: |
+          git merge-base --is-ancestor $env:OPENMW_REV HEAD; if ($LASTEXITCODE) { throw "base rev not ancestor" }
+          $head = git rev-parse HEAD
+          echo "HEAD_SHA=$head" >> $env:GITHUB_ENV
+          if (-not (Test-Path ci-kit/ie-drag-paperdoll-clean.patch)) { throw "patch missing at ci-kit/" }
+          $h=(Get-FileHash ci-kit/ie-drag-paperdoll-clean.patch -Algorithm SHA256).Hash.ToLower()
+          if ($h -ne $env:PATCH_SHA256) { throw "patch SHA mismatch $h (CRLF? check .gitattributes)" }
+          git apply --check ci-kit/ie-drag-paperdoll-clean.patch; if ($LASTEXITCODE) { throw "apply-check failed" }
+          git apply ci-kit/ie-drag-paperdoll-clean.patch; if ($LASTEXITCODE) { throw "apply failed" }
+      - shell: bash
+        name: Deps versions env
+        run: sed '/^\s*#/d; /^\s*$/d' "${{ github.workspace }}/CI/deps_versions.msvc.sh" >> $GITHUB_ENV
+      - name: Create dependency directories
+        run: |
+          mkdir -p ${{ github.workspace }}/deps
+          mkdir -p ${{ github.workspace }}/deps/Qt
+      - name: Download prebuilt vcpkg packages
+        working-directory: ${{ github.workspace }}/deps
+        run: |
+          $MANIFEST = "vcpkg-x64-windows-${{ env.MSVC }}-${{ env.VCPKG_TAG }}-manifest.txt"
+          curl --fail --retry 3 -L -o "$MANIFEST" "https://gitlab.com/OpenMW/openmw-deps/-/raw/main/windows/$MANIFEST"
+          if ($LASTEXITCODE) { throw "manifest download failed" }
+          $lines = Get-Content "$MANIFEST"; $URL = $lines[0]; $split = -split $lines[1]
+          $HASH = $split[0]; $FILE = $split[1]
+          curl --fail --retry 3 -L -o "$FILE" "$URL"; if ($LASTEXITCODE) { throw "deps download failed" }
+          if ((Get-FileHash "$FILE" -Algorithm SHA512).Hash -ne $HASH) { throw "deps SHA512 mismatch" }
+          echo "archive=$FILE" >> $env:GITHUB_ENV
+          echo "DEPS_SHA512=$HASH" >> $env:GITHUB_ENV
+          echo "DEPS_URL=$URL" >> $env:GITHUB_ENV
+      - name: Extract vcpkg packages
+        working-directory: ${{ github.workspace }}/deps
+        run: 7z x -y -ovcpkg-x64-windows-${{ env.MSVC }}-${{ env.VCPKG_TAG }} $env:archive
+      # No Qt cache: a cache keyed without arch/aqt version served stale Qt;
+      # fresh aqt install each run is slower but exact (arch+aqt recorded).
+      - name: Install Qt with aqt
+        working-directory: ${{ github.workspace }}/deps/Qt
+        run: |
+          curl --fail --retry 3 -L -o aqt_x64.exe https://github.com/miurahr/aqtinstall/releases/download/${{ env.AQT_VER }}/aqt_x64.exe
+          .\aqt_x64.exe install-qt windows desktop ${{ env.QT_VER }} ${{ env.QT_ARCH }}
+          if ($LASTEXITCODE) { throw "Qt install failed" }
+      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: seanmiddleditch/gha-setup-ninja@v5
+      - name: Configure OpenMW
+        run: >
+          cmake -S . -B ${{ github.workspace }}/build -G Ninja
+          -D CMAKE_BUILD_TYPE=RelWithDebInfo
+          -D CMAKE_TOOLCHAIN_FILE='${{ github.workspace }}/deps/vcpkg-x64-windows-${{ env.MSVC }}-${{ env.VCPKG_TAG }}/scripts/buildsystems/vcpkg.cmake'
+          -D CMAKE_PREFIX_PATH='${{ github.workspace }}/deps/Qt/${{ env.QT_VER }}/msvc2019_64'
+          -D LuaJit_INCLUDE_DIR='${{ github.workspace }}/deps/vcpkg-x64-windows-${{ env.MSVC }}-${{ env.VCPKG_TAG }}/installed/x64-windows/include/luajit'
+          -D LuaJit_LIBRARY='${{ github.workspace }}/deps/vcpkg-x64-windows-${{ env.MSVC }}-${{ env.VCPKG_TAG }}/installed/x64-windows/lib/lua51.lib'
+          -D BUILD_BENCHMARKS=OFF -D BUILD_COMPONENTS_TESTS=ON
+          -D BUILD_OPENMW_TESTS=ON -D BUILD_OPENCS_TESTS=OFF
+          -D OPENMW_USE_SYSTEM_SQLITE3=OFF -D OPENMW_USE_SYSTEM_YAML_CPP=OFF
+          -D OPENMW_LTO_BUILD=ON -D CMAKE_EXPORT_COMPILE_COMMANDS=ON
+      - name: Build openmw target
+        run: cmake --build ${{ github.workspace }}/build --target openmw
+      - name: Build and run tests (ctest gate, no masking)
+        shell: pwsh
+        run: |
+          $build = "${{ github.workspace }}/build"
+          # Discover test targets from Ninja itself (names vary by revision);
+          # zero test targets or zero registered tests fails the gate.
+          $targets = ninja -C $build -t targets all | ForEach-Object { ($_ -split ':')[0] } |
+            Where-Object { $_ -match 'test' -and $_ -notmatch '/' } | Sort-Object -Unique
+          if (-not $targets) { throw "no test targets found (ctest gate)" }
+          Write-Host "test targets: $($targets -join ', ')"
+          foreach ($t in $targets) {
+            cmake --build $build --target $t
+            if ($LASTEXITCODE) { throw "test target build failed: $t" }
+          }
+          $listed = ctest --test-dir $build -N
+          Write-Host ($listed -join "`n")
+          if (($listed -join "`n") -match 'Total Tests: 0') { throw "ctest registered zero tests" }
+          ctest --test-dir $build --output-on-failure
+          if ($LASTEXITCODE) { throw "ctest failed" }
+      - name: Copy DLLs, require exe/osgPlugins, smoke, hash everything shipped
+        shell: pwsh
+        run: |
+          $build = "${{ github.workspace }}/build"
+          $exe = "$build/openmw.exe"
+          if (-not (Test-Path $exe)) { throw "openmw.exe missing after build (no masking)" }
+          $bin = "${{ github.workspace }}/deps/vcpkg-x64-windows-${{ env.MSVC }}-${{ env.VCPKG_TAG }}/installed/x64-windows/bin"
+          cp $bin/*.dll $build
+          $osg = Get-ChildItem $bin -Directory -Filter "osgPlugins-*"
+          if (-not $osg) { throw "osgPlugins dir missing in deps bin" }
+          foreach ($d in $osg) { cp -Recurse $d.FullName $build }
+          $osgDlls = Get-ChildItem $build -Recurse -Filter *.dll | Where-Object { $_.FullName -match "osgPlugins" }
+          if (-not $osgDlls) { throw "no osgPlugins dlls copied" }
+          $rootDlls = Get-ChildItem $build -Filter *.dll
+          if ($rootDlls.Count -lt 5) { throw "too few root dlls copied: $($rootDlls.Count)" }
+          if (-not (Test-Path ci-kit/INSTALL-PROOF.md)) { throw "INSTALL-PROOF.md missing" }
+          if (-not (Test-Path "$build/openmw.pdb")) { throw "openmw.pdb missing (no silent absence)" }
+          if (-not (Test-Path ci-kit/drag-bridge.lua)) { throw "drag-bridge.lua missing from ci-kit" }
+          & $exe --version; if ($LASTEXITCODE) { throw "smoke --version failed" }
+          # Per-file checks + hash ALL shipped files (exe, dlls, osgPlugins).
+          $shipped = @($exe) + @(Get-ChildItem $build -Recurse -Filter *.dll | ForEach-Object FullName)
+          $lines = foreach ($f in $shipped) {
+            if (-not (Test-Path $f) -or (Get-Item $f).Length -eq 0) { throw "shipped file missing/empty: $f" }
+            $rel = $f.Substring($build.Length + 1)
+            "$((Get-FileHash $f -Algorithm SHA256).Hash.ToLower())  $rel"
+          }
+          $lines | Out-File hashes.txt
+          # Flat staging: one unzip, no nested build/ci-kit navigation for Jack.
+          New-Item -ItemType Directory -Force artifact | Out-Null
+          cp $exe artifact/; cp "$build/openmw.pdb" artifact/; cp $build/*.dll artifact/
+          foreach ($d in $osg) { cp -Recurse "$build/$($d.Name)" artifact/ }
+          cp ci-kit/INSTALL-PROOF.md artifact/; cp ci-kit/drag-bridge.lua artifact/
+          @(
+            "openmw_rev $env:OPENMW_REV"
+            "head_sha $env:HEAD_SHA"
+            "github_sha ${{ github.sha }}"
+            "patch_sha256 $env:PATCH_SHA256"
+            "deps_url $env:DEPS_URL"
+            "deps_sha512 $env:DEPS_SHA512"
+            "qt ${{ env.QT_VER }} ${{ env.QT_ARCH }} aqt ${{ env.AQT_VER }}"
+            "run ${{ github.run_id }}/${{ github.run_attempt }}"
+          ) | Out-File CI-ID.txt
+          cp hashes.txt artifact/; cp CI-ID.txt artifact/
+          # Hash meta files too (hashes.txt itself excluded: self-reference).
+          Get-ChildItem artifact -Recurse -File | Where-Object Name -ne "hashes.txt" | ForEach-Object {
+            "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.FullName.Substring((Resolve-Path artifact).Path.Length + 1))"
+          } | Out-File artifact/hashes-all.txt
+      - name: Exercise staged package as an install (hashes + staged exe)
+        shell: pwsh
+        run: |
+          # The package/installer path must be exercised, not just uploaded:
+          # copy the flat artifact to a fresh folder, verify every
+          # hashes-all.txt entry, check for unlisted/nested files, and run
+          # the staged exe (DLLs beside it) exactly as Jack's copy would.
+          $dest = Join-Path $env:RUNNER_TEMP "OpenMW-IE-test"
+          if (Test-Path $dest) { Remove-Item -Recurse -Force $dest }
+          New-Item -ItemType Directory -Force $dest | Out-Null
+          cp -Recurse artifact/* $dest
+          if (Test-Path (Join-Path $dest "artifact")) { throw "nested artifact dir in package" }
+          foreach ($req in @("openmw.exe","openmw.pdb","INSTALL-PROOF.md","drag-bridge.lua","hashes.txt","hashes-all.txt","CI-ID.txt")) {
+            if (-not (Test-Path (Join-Path $dest $req))) { throw "staged package missing $req" }
+          }
+          if (-not (Get-ChildItem $dest -Directory -Filter "osgPlugins-*")) { throw "staged package missing osgPlugins" }
+          $listed = @{}
+          foreach ($line in Get-Content (Join-Path $dest "hashes-all.txt")) {
+            if ($line -match '^([0-9a-f]{64})\s+(.+)$') { $listed[$Matches[2]] = $Matches[1] }
+          }
+          if ($listed.Count -eq 0) { throw "hashes-all.txt empty/unparseable" }
+          foreach ($rel in $listed.Keys) {
+            $f = Join-Path $dest $rel
+            if (-not (Test-Path $f)) { throw "hashes-all lists missing file: $rel" }
+            $h = (Get-FileHash $f -Algorithm SHA256).Hash.ToLower()
+            if ($h -ne $listed[$rel]) { throw "staged hash mismatch: $rel" }
+          }
+          Get-ChildItem $dest -Recurse -File | ForEach-Object {
+            $rel = $_.FullName.Substring($dest.Length + 1)
+            if ($rel -ne "hashes-all.txt" -and -not $listed.ContainsKey($rel)) {
+              throw "staged file not in hashes-all.txt: $rel"
+            }
+          }
+          & (Join-Path $dest "openmw.exe") --version
+          if ($LASTEXITCODE) { throw "staged openmw.exe --version failed" }
+      # Single artifact = one download/unzip for Jack (minimal clicks).
+      # Anti-masking is in the pwsh step above: it throws before upload if
+      # exe, root dlls, osgPlugins dlls or INSTALL-PROOF.md are missing.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openmw-ie-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifact/**
+          if-no-files-found: error
+      - name: Upload logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: openmw-ie-logs-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            build/CMakeCache.txt
+            build/**/*.log
+          if-no-files-found: ignore

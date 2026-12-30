@@ -1,0 +1,278 @@
+# IE drag-API Windows build kit — held package, not yet run.
+# Adapted from upstream OpenMW .github/workflows/windows.yml at pinned rev
+# f5641620fc052991563a42dc4b79923d0ebf1097 (windows-2022, MSVC 2022).
+# Differences: pinned-rev checkout, patch SHA verify + apply-check fail-fast,
+# SHA256SUMS artefact, logs uploaded even on failure. No release/secrets.
+name: IE drag Windows (pinned)
+
+on:
+  workflow_dispatch:
+    inputs:
+      package:
+        description: "Package installer (true) or test build (false)"
+        type: boolean
+        default: true
+      apply-patch:
+        description: "Apply IE patch (false = unpatched dry-run of pinned rev)"
+        type: boolean
+        default: true
+      build-type:
+        description: "CMake build type"
+        type: choice
+        options: [Release, RelWithDebInfo]
+        default: Release
+
+permissions:
+  contents: read
+
+env:
+  OPENMW_REV: f5641620fc052991563a42dc4b79923d0ebf1097
+  PATCH_FILE: ci-kit/ie-drag-api-f5641620fc.patch
+  PATCH_SHA256: f4d93332a9b655b9afe1ce5acfc857cab69caac4cb70ad7ef32badeda2e2d61e
+  MSVC: "2022"
+  archive: FAILEDTODOWNLOAD
+
+jobs:
+  Windows:
+    name: windows-2022
+    runs-on: windows-2022
+    timeout-minutes: 350
+    steps:
+    - name: Checkout kit (this branch, contains patch)
+      uses: actions/checkout@v6
+      with:
+        path: kit
+
+    - name: Checkout OpenMW pinned rev
+      uses: actions/checkout@v6
+      with:
+        repository: OpenMW/openmw
+        ref: ${{ env.OPENMW_REV }}
+        path: src
+        fetch-depth: 1
+
+    - name: Verify rev, patch SHA, apply-check (fail-fast)
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $rev = git -C src rev-parse HEAD
+        if ($rev -ne $env:OPENMW_REV) { throw "rev mismatch: $rev" }
+        $hash = (Get-FileHash "kit/$env:PATCH_FILE" -Algorithm SHA256).Hash.ToLower()
+        if ($hash -ne $env:PATCH_SHA256) { throw "patch SHA mismatch: $hash" }
+        git -C src apply --check --verbose "../kit/$env:PATCH_FILE"
+        if ($LASTEXITCODE -ne 0) { throw "git apply --check failed" }
+        if ("${{ inputs.apply-patch }}" -eq "true") {
+          git -C src apply "../kit/$env:PATCH_FILE"
+          if ($LASTEXITCODE -ne 0) { throw "git apply failed" }
+        } else { Write-Host "DRY-RUN: unpatched pinned rev, patch apply-check only" }
+        git -C src diff --stat | Tee-Object patch-diffstat.txt
+
+    - name: Install NSIS
+      if: ${{ inputs.package }}
+      run: choco install nsis -y
+
+    - shell: bash
+      name: Add deps version env to GITHUB_ENV, stripping comments
+      run: |
+        sed '/^\s*#/d; /^\s*$/d' "${{ github.workspace }}/src/CI/deps_versions.msvc.sh" >> $GITHUB_ENV
+
+    - name: Create directories for dependencies
+      run: |
+        mkdir -p ${{ github.workspace }}/deps
+        mkdir -p ${{ github.workspace }}/deps/Qt
+
+    - name: Download prebuilt vcpkg packages
+      working-directory: ${{ github.workspace }}/deps
+      run: |
+        $MANIFEST = "vcpkg-x64-windows-${{ env.MSVC }}-${{ env.VCPKG_TAG }}-manifest.txt"
+        curl --fail --retry 3 -L -o "$MANIFEST" "https://gitlab.com/OpenMW/openmw-deps/-/raw/main/windows/$MANIFEST"
+        $lines = Get-Content "$MANIFEST"
+        $URL = $lines[0]
+        $split = -split $lines[1]
+        $HASH = $split[0]
+        $FILE = $split[1]
+        curl --fail --retry 3 -L -o "$FILE" "$URL"
+        $filehash = Get-FileHash "$FILE" -Algorithm SHA512
+        if ( $filehash.hash -ne "$HASH" ) { exit 1 }
+        echo "archive=$FILE" >> $env:GITHUB_ENV
+
+    - name: Extract archived prebuilt vcpkg packages
+      working-directory: ${{ github.workspace }}/deps
+      run: 7z x -y -ovcpkg-x64-windows-${{ env.MSVC }}-${{ env.VCPKG_TAG }} $env:archive
+
+    - name: Cache Qt
+      id: qt-cache
+      uses: actions/cache@v5
+      with:
+        path: ${{ github.workspace }}/deps/Qt/${{ env.QT_VER }}/msvc2019_64
+        key: qt-cache-${{ env.QT_VER }}-msvc2019_64-v1
+
+    - name: Download aqt
+      if: steps.qt-cache.outputs.cache-hit != 'true'
+      working-directory: ${{ github.workspace }}/deps/Qt
+      run: >
+        curl --fail --retry 3 -L
+        -o aqt_x64.exe
+        https://github.com/miurahr/aqtinstall/releases/download/v3.1.15/aqt_x64.exe
+
+    - name: Install Qt with aqt
+      if: steps.qt-cache.outputs.cache-hit != 'true'
+      working-directory: ${{ github.workspace }}/deps/Qt
+      run: .\aqt_x64.exe install-qt windows desktop ${{ env.QT_VER }} win64_msvc2019_64
+
+    - uses: ilammy/msvc-dev-cmd@v1
+
+    - uses: seanmiddleditch/gha-setup-ninja@master
+
+    - name: Configure OpenMW
+      run: >
+        cmake
+        -S ${{ github.workspace }}/src
+        -B ${{ github.workspace }}/build
+        -G Ninja
+        -D CMAKE_BUILD_TYPE=${{ inputs.build-type }}
+        -D CMAKE_TOOLCHAIN_FILE='${{ github.workspace }}/deps/vcpkg-x64-windows-${{ env.MSVC }}-${{ env.VCPKG_TAG }}/scripts/buildsystems/vcpkg.cmake'
+        -D CMAKE_PREFIX_PATH='${{ github.workspace }}/deps/Qt/${{ env.QT_VER }}/msvc2019_64'
+        ${{ inputs.package && '-D CMAKE_CXX_FLAGS_RELEASE="/O2 /Ob2 /DNDEBUG /Zi"' || '' }}
+        ${{ inputs.package && '-D "CMAKE_EXE_LINKER_FLAGS_RELEASE=/DEBUG /OPT:REF /OPT:ICF /INCREMENTAL:NO"' || '' }}
+        -D LuaJit_INCLUDE_DIR='${{ github.workspace }}/deps/vcpkg-x64-windows-${{ env.MSVC }}-${{ env.VCPKG_TAG }}/installed/x64-windows/include/luajit'
+        -D LuaJit_LIBRARY='${{ github.workspace }}/deps/vcpkg-x64-windows-${{ env.MSVC }}-${{ env.VCPKG_TAG }}/installed/x64-windows/lib/lua51.lib'
+        -D BUILD_BENCHMARKS=${{ ! inputs.package }}
+        -D BUILD_COMPONENTS_TESTS=${{ ! inputs.package }}
+        -D BUILD_OPENMW_TESTS=${{ ! inputs.package }}
+        -D BUILD_OPENCS_TESTS=${{ ! inputs.package }}
+        -D OPENMW_USE_SYSTEM_SQLITE3=OFF
+        -D OPENMW_USE_SYSTEM_YAML_CPP=OFF
+        -D OPENMW_LTO_BUILD=ON
+        ${{ inputs.package && '-D "VCREDIST64=$env:VCToolsRedistDir/vc_redist.x64.exe"' || '' }}
+        -D CMAKE_EXPORT_COMPILE_COMMANDS=ON
+
+    - name: Build OpenMW
+      run: cmake --build ${{ github.workspace }}/build 2>&1 | Tee-Object build.log; exit $LASTEXITCODE
+
+    - name: Copy missing DLLs
+      run: |
+        cp ${{ github.workspace }}/deps/vcpkg-x64-windows-${{ env.MSVC }}-${{ env.VCPKG_TAG }}/installed/x64-windows/bin/Release/MyGUIEngine.dll ${{ github.workspace }}/build
+        cp -Filter *.dll -Recurse ${{ github.workspace }}/deps/vcpkg-x64-windows-${{ env.MSVC }}-${{ env.VCPKG_TAG }}/installed/x64-windows/bin/osgPlugins-3.6.5 ${{ github.workspace }}/build
+        cp ${{ github.workspace }}/deps/vcpkg-x64-windows-${{ env.MSVC }}-${{ env.VCPKG_TAG }}/installed/x64-windows/bin/*.dll ${{ github.workspace }}/build
+
+    - name: Copy Qt DLLs
+      working-directory: ${{ github.workspace }}/deps/Qt/${{ env.QT_VER }}/msvc2019_64
+      run: |
+        cp bin/Qt6Core.dll ${{ github.workspace }}/build
+        cp bin/Qt6Gui.dll ${{ github.workspace }}/build
+        cp bin/Qt6Network.dll ${{ github.workspace }}/build
+        cp bin/Qt6OpenGL.dll ${{ github.workspace }}/build
+        cp bin/Qt6OpenGLWidgets.dll ${{ github.workspace }}/build
+        cp bin/Qt6Widgets.dll ${{ github.workspace }}/build
+        cp bin/Qt6Svg.dll ${{ github.workspace }}/build
+        mkdir ${{ github.workspace }}/build/styles
+        cp plugins/styles/qwindowsvistastyle.dll ${{ github.workspace }}/build/styles
+        mkdir ${{ github.workspace }}/build/platforms
+        cp plugins/platforms/qwindows.dll ${{ github.workspace }}/build/platforms
+        mkdir ${{ github.workspace }}/build/imageformats
+        cp plugins/imageformats/qsvg.dll ${{ github.workspace }}/build/imageformats
+        mkdir ${{ github.workspace }}/build/iconengines
+        cp plugins/iconengines/qsvgicon.dll ${{ github.workspace }}/build/iconengines
+
+    - name: Create symbol server directory structure
+      working-directory: ${{ github.workspace }}/build
+      run: |
+        ${{ github.workspace }}\src\CI\Store-Symbols.ps1
+        Move-Item ${{ github.workspace }}\build\SymStore ${{ github.workspace }}
+
+    - name: Move pdb files
+      run: |
+        robocopy build pdb *.pdb /MOVE
+        if ($lastexitcode -lt 8) { $global:LASTEXITCODE = $null }
+
+    - name: Install OpenMW
+      if: ${{ ! inputs.package }}
+      run: cmake --install ${{ github.workspace }}/build --prefix ${{ github.workspace }}/install
+
+    - name: Package OpenMW
+      if: ${{ inputs.package }}
+      run: |
+        cpack --config "${{ github.workspace }}/build/CPackConfig.cmake" -B "${{ github.workspace }}/install"
+        rm -r -Force "${{ github.workspace }}/install/_CPack_Packages"
+
+    - name: Remove extra pdb files
+      if: ${{ ! inputs.package }}
+      shell: bash
+      run: |
+        rm -rf install/bin
+        rm -rf install/_deps
+
+    - name: Generate CI-ID.txt and SHA256SUMS
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        @(
+          "Ref ${{ github.ref }}"
+          "Run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          "KitCommit ${{ github.sha }}"
+          "OpenMWRev $env:OPENMW_REV"
+          "Patch $env:PATCH_FILE"
+          "PatchSHA256 $env:PATCH_SHA256"
+          "Package ${{ inputs.package }}"
+          "BuildType ${{ inputs.build-type }}"
+        ) | Set-Content install/CI-ID.txt
+        Copy-Item install/CI-ID.txt pdb/CI-ID.txt
+        Copy-Item install/CI-ID.txt SymStore/CI-ID.txt
+        Get-ChildItem install -Recurse -File | ForEach-Object {
+          $rel = $_.FullName.Substring((Resolve-Path install).Path.Length + 1)
+          $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+          "$h  $rel  $($_.Length)"
+        } | Set-Content SHA256SUMS.txt
+        Get-Content SHA256SUMS.txt
+        Copy-Item SHA256SUMS.txt install/SHA256SUMS.txt
+
+    - name: Store OpenMW archived pdb files
+      uses: actions/upload-artifact@v6
+      with:
+        name: openmw-windows-${{ env.MSVC }}-pdb-${{ env.OPENMW_REV }}
+        path: ${{ github.workspace }}/pdb/*
+
+    - name: Store OpenMW build artifacts
+      uses: actions/upload-artifact@v6
+      with:
+        name: openmw-windows-${{ env.MSVC }}-${{ env.OPENMW_REV }}
+        path: |
+          ${{ github.workspace }}/install/*
+          ${{ github.workspace }}/SHA256SUMS.txt
+
+    - name: Store symbol server artifacts
+      uses: actions/upload-artifact@v6
+      with:
+        name: openmw-windows-${{ env.MSVC }}-sym-store-${{ env.OPENMW_REV }}
+        path: ${{ github.workspace }}/SymStore/*
+
+    - name: Store log etc. artifacts
+      if: always()
+      uses: actions/upload-artifact@v6
+      with:
+        name: openmw-windows-${{ env.MSVC }}-logs-and-stuff-${{ env.OPENMW_REV }}
+        if-no-files-found: ignore
+        path: |
+          ${{ github.workspace }}/build.log
+          ${{ github.workspace }}/patch-diffstat.txt
+          ${{ github.workspace }}/build/compile_commands.json
+          ${{ github.workspace }}/build/**/*.log
+          ${{ github.workspace }}/build/**/*.ninja_log
+          ${{ github.workspace }}/build/**/CMakeCache.txt
+
+    - name: Add install directory to PATH
+      shell: bash
+      run: echo '${{ github.workspace }}/install' >> ${GITHUB_PATH}
+
+    - name: Run components tests
+      if: ${{ ! inputs.package }}
+      run: build/components-tests.exe
+
+    - name: Run OpenMW tests
+      if: ${{ ! inputs.package }}
+      run: build/openmw-tests.exe
+
+    - name: Run OpenMW-CS tests
+      if: ${{ ! inputs.package }}
+      run: build/openmw-cs-tests.exe

@@ -28,7 +28,7 @@ permissions:
 env:
   OPENMW_REV: f5641620fc052991563a42dc4b79923d0ebf1097
   PATCH_FILE: ci-kit/ie-drag-api-f5641620fc.patch
-  PATCH_SHA256: f4d93332a9b655b9afe1ce5acfc857cab69caac4cb70ad7ef32badeda2e2d61e
+  PATCH_SHA256: b3f9bb4692ebba6d85dfd5438998411def2588ea9894e58d138e88847a05a482
   MSVC: "2022"
   archive: FAILEDTODOWNLOAD
 
@@ -215,6 +215,7 @@ jobs:
           "Patch $env:PATCH_FILE"
           "PatchSHA256 $env:PATCH_SHA256"
           "Package ${{ inputs.package }}"
+          "ApplyPatch ${{ inputs.apply-patch }}"
           "BuildType ${{ inputs.build-type }}"
         ) | Set-Content install/CI-ID.txt
         Copy-Item install/CI-ID.txt pdb/CI-ID.txt
@@ -230,13 +231,13 @@ jobs:
     - name: Store OpenMW archived pdb files
       uses: actions/upload-artifact@v6
       with:
-        name: openmw-windows-${{ env.MSVC }}-pdb-${{ env.OPENMW_REV }}
+        name: openmw-windows-${{ env.MSVC }}-pdb-${{ env.OPENMW_REV }}-patch${{ inputs.apply-patch }}-pkg${{ inputs.package }}
         path: ${{ github.workspace }}/pdb/*
 
     - name: Store OpenMW build artifacts
       uses: actions/upload-artifact@v6
       with:
-        name: openmw-windows-${{ env.MSVC }}-${{ env.OPENMW_REV }}
+        name: openmw-windows-${{ env.MSVC }}-${{ env.OPENMW_REV }}-patch${{ inputs.apply-patch }}-pkg${{ inputs.package }}
         path: |
           ${{ github.workspace }}/install/*
           ${{ github.workspace }}/SHA256SUMS.txt
@@ -244,14 +245,14 @@ jobs:
     - name: Store symbol server artifacts
       uses: actions/upload-artifact@v6
       with:
-        name: openmw-windows-${{ env.MSVC }}-sym-store-${{ env.OPENMW_REV }}
+        name: openmw-windows-${{ env.MSVC }}-sym-store-${{ env.OPENMW_REV }}-patch${{ inputs.apply-patch }}-pkg${{ inputs.package }}
         path: ${{ github.workspace }}/SymStore/*
 
     - name: Store log etc. artifacts
       if: always()
       uses: actions/upload-artifact@v6
       with:
-        name: openmw-windows-${{ env.MSVC }}-logs-and-stuff-${{ env.OPENMW_REV }}
+        name: openmw-windows-${{ env.MSVC }}-logs-and-stuff-${{ env.OPENMW_REV }}-patch${{ inputs.apply-patch }}-pkg${{ inputs.package }}
         if-no-files-found: ignore
         path: |
           ${{ github.workspace }}/build.log

@@ -1,9 +1,12 @@
 name: openmw-ie-clean
 # Layout in the fork (exact): this file at .github/workflows/openmw-ie.yml,
 # patch at ci-kit/ie-drag-paperdoll-clean.patch, root .gitattributes with
-# "*.patch -text" and "ci-kit/*.patch -text". Branch base must contain
-# OPENMW_REV as an ancestor; HEAD and deps hash are recorded in CI-ID.txt
-# (HEAD need not equal OPENMW_REV, but the exact HEAD is always recorded).
+# "*.patch -text" and "ci-kit/*.patch -text".
+# VERIFY-V4: fork master DIVERGED from OPENMW_REV (864 ahead / 34 behind),
+# so no ancestor check can ever pass and building fork HEAD is WRONG.
+# Kit (this workflow+patch) checks out to kit/; build source checks out
+# EXACT OPENMW_REV from upstream OpenMW/openmw to src/; HEAD==OPENMW_REV
+# asserted; patch applied on exact tree; kit retained untouched.
 # Dependency route mirrors upstream .github/workflows/windows.yml at that
 # revision (vcpkg deps pack + Qt/aqt + MSVC + Ninja).
 # Residual: actions are tag-pinned, not SHA-pinned; verify tags (esp.
@@ -23,39 +26,45 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 180
     steps:
-      - uses: actions/checkout@v4
-        with: {fetch-depth: 0}
-      - name: Verify base, patch pin, CRLF guard, apply
+      - name: Checkout kit (dispatched fork branch, retained)
+        uses: actions/checkout@v4
+        with: {path: kit, fetch-depth: 1}
+      - name: Checkout exact OpenMW rev (build source)
+        uses: actions/checkout@v4
+        with:
+          repository: OpenMW/openmw
+          ref: f5641620fc052991563a42dc4b79923d0ebf1097
+          path: src
+          fetch-depth: 1
+      - name: Verify exact rev, patch pin (kit layout), CRLF guard, apply to src
         shell: pwsh
         run: |
-          # Self-diagnosing: print layout first so a verify failure log
-          # shows exactly which files the fork actually contains (old
-          # workflow re-run / wrong upload path are the usual causes).
-          Write-Host "HEAD=$(git rev-parse HEAD) branch=$(git rev-parse --abbrev-ref HEAD)"
-          git log --oneline -3
-          foreach ($f in @(".github/workflows/openmw-ie.yml","ci-kit/.github/workflows/openmw-ie.yml","ci-kit/ie-drag-paperdoll-clean.patch","ie-drag-paperdoll-clean.patch","ci-kit/drag-bridge.lua","drag-bridge.lua","ie-lua-bridge/drag-bridge.lua","ci-kit/INSTALL-PROOF.md","INSTALL-PROOF.md",".gitattributes","ci-kit/.gitattributes")) {
-            if (Test-Path $f) { Write-Host "FOUND $f $((Get-Item $f).Length) bytes" } else { Write-Host "absent $f" }
-          }
-          git fetch --no-tags origin $env:OPENMW_REV 2>$null; Write-Host "base rev fetch exit=$LASTEXITCODE (apply-check is proof)"
-          $head = git rev-parse HEAD
-          echo "HEAD_SHA=$head" >> $env:GITHUB_ENV
-          # Accept patch/bridge/proof at ci-kit/ OR repo root OR bridge dir;
-          # stage into ci-kit/ so every later step has one exact path.
-          New-Item -ItemType Directory -Force ci-kit | Out-Null
-          function Stage($dest, $cands) {
-            if (Test-Path $dest) { return $dest }
-            foreach ($c in $cands) { if (Test-Path $c) { Copy-Item $c $dest; Write-Host "staged $c -> $dest"; return $dest } }
-            throw "missing $dest (looked in: $($cands -join ', ')) - upload bundle contents at repo root, then dispatch a NEW run (do not re-run an old failed run)"
-          }
-          $patchRel = Stage "ci-kit/ie-drag-paperdoll-clean.patch" @("ie-drag-paperdoll-clean.patch")
-          $bridgeRel = Stage "ci-kit/drag-bridge.lua" @("drag-bridge.lua","ie-lua-bridge/drag-bridge.lua")
-          $proofRel = Stage "ci-kit/INSTALL-PROOF.md" @("INSTALL-PROOF.md")
-          # CRLF-proof pins: browser upload / Windows checkout autocrlf can
-          # rewrite LF->CRLF. Pins are LF-byte hashes; verify CRLF/CR-
-          # normalized hash for BOTH patch and bridge, rewrite runner
-          # copies to exact LF bytes. Any other byte change still fails.
+          # VERIFY-V4 marker: if a failure log lacks this line, an OLD
+          # workflow is live in the fork (re-upload root .github/workflows/
+          # openmw-ie.yml, commit, dispatch NEW run; never re-run old).
+          Write-Host "VERIFY-V4 exact-rev src checkout; kit retained; no ancestor check"
+          # GA pwsh prepends ErrorActionPreference=stop; with native-command
+          # error preference a non-zero git (merge-base/apply --check) can
+          # abort before our handling. Disable both; explicit throw only.
+          $ErrorActionPreference = 'Continue'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $kitHead = git -C kit rev-parse HEAD
+          $srcHead = git -C src rev-parse HEAD
+          Write-Host "KIT_HEAD=$kitHead SRC_HEAD=$srcHead OPENMW_REV=$env:OPENMW_REV"
+          if ($srcHead -ne $env:OPENMW_REV) { throw "EXACT-REV: src HEAD $srcHead != OPENMW_REV $env:OPENMW_REV (diverged/wrong checkout; refusing to build)" }
+          Write-Host "EXACT_REV=yes"
+          echo "HEAD_SHA=$srcHead" >> $env:GITHUB_ENV
+          echo "KIT_SHA=$kitHead" >> $env:GITHUB_ENV
+          # CRLF working tree (autocrlf checkout) breaks git apply context
+          # match. Runner is disposable: force LF checkout from index first.
+          git -C src config core.autocrlf false
+          git -C src checkout-index -f -a
+          if ($LASTEXITCODE) { Write-Host "WARN checkout-index exit=$LASTEXITCODE (continuing)" }
+          # Candidates: kit tree only (src is pristine upstream, no kit).
+          $all = @(git -C kit ls-files --cached --others --exclude-standard | ForEach-Object { "kit/$_" })
+          Write-Host "tracked+untracked files: $($all.Count)"
           function NormHash($path) {
-            $bytes = [IO.File]::ReadAllBytes((Resolve-Path $path).Path)
+            $bytes = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $path).Path)
             $norm = New-Object IO.MemoryStream; $cr = 0
             for ($i = 0; $i -lt $bytes.Length; $i++) {
               if ($bytes[$i] -eq 13) { $cr++; if ($i + 1 -lt $bytes.Length -and $bytes[$i + 1] -eq 10) { continue }; $norm.WriteByte(10) }
@@ -64,26 +73,62 @@ jobs:
             $nb = $norm.ToArray(); $sha = [Security.Cryptography.SHA256]::Create()
             $raw = ([BitConverter]::ToString($sha.ComputeHash($bytes))).Replace('-','').ToLower()
             $nh = ([BitConverter]::ToString($sha.ComputeHash($nb))).Replace('-','').ToLower()
-            Write-Host "$path raw=$raw normalized=$nh CR=$cr bytes=$($bytes.Length)->$($nb.Length)"
-            if ($raw -ne $nh) { [IO.File]::WriteAllBytes((Resolve-Path $path).Path, $nb) }
-            return @($raw, $nh)
+            Write-Host "CANDIDATE $path raw=$raw normalized=$nh CR=$cr bytes=$($bytes.Length)->$($nb.Length)"
+            return @{ Raw = $raw; Norm = $nh; Bytes = $nb }
           }
-          $ph = NormHash $patchRel
-          echo "PATCH_RAW_SHA256=$($ph[0])" >> $env:GITHUB_ENV
-          if ($ph[1] -ne $env:PATCH_SHA256) { throw "patch content differs (not just CRLF): normalized=$($ph[1]) pin=$env:PATCH_SHA256 - wrong/stale patch uploaded" }
-          $bh = NormHash $bridgeRel
-          if ($bh[1] -ne $env:BRIDGE_SHA256) { throw "bridge content differs (not just CRLF): normalized=$($bh[1]) pin=$env:BRIDGE_SHA256" }
-          git apply --check $patchRel
-          if ($LASTEXITCODE) {
-            git apply --reverse --check $patchRel
-            if (-not $LASTEXITCODE) { Write-Host "patch already applied in HEAD; skipping apply" }
-            else { git apply --check -v $patchRel; throw "apply-check failed (see verbose log above; base drift or partial apply)" }
+          # Pick by CONTENT pin among ALL copies: a stale ci-kit/ copy no
+          # longer shadows a correct root copy (or vice versa).
+          function PickByPin($basename, $pin, $dest) {
+            $cands = @($all | Where-Object { [IO.Path]::GetFileName($_) -eq $basename })
+            if (-not $cands) { throw "TAMPER/MISSING: no $basename anywhere in repo - upload bundle at root, dispatch NEW run" }
+            foreach ($c in $cands) {
+              if (-not (Test-Path -LiteralPath $c)) { Write-Host "absent-on-disk $c"; continue }
+              $h = NormHash $c
+              if ($h.Norm -eq $pin) {
+                New-Item -ItemType Directory -Force (Split-Path $dest) | Out-Null
+                [IO.File]::WriteAllBytes((Join-Path (Get-Location) $dest), $h.Bytes)
+                Write-Host "PIN-MATCH $c -> $dest (LF-normalized)"
+                return @{ Path = $dest; Raw = $h.Raw }
+              }
+            }
+            throw "TAMPER/STALE: no $basename copy matches pin $pin (all candidate hashes logged above) - wrong/stale upload"
+          }
+          $patch = PickByPin "ie-drag-paperdoll-clean.patch" $env:PATCH_SHA256 "ci-kit/ie-drag-paperdoll-clean.patch"
+          $bridge = PickByPin "drag-bridge.lua" $env:BRIDGE_SHA256 "ci-kit/drag-bridge.lua"
+          echo "PATCH_RAW_SHA256=$($patch.Raw)" >> $env:GITHUB_ENV
+          # Proof doc is layout, never a verify failure: stage any copy,
+          # else synthesize minimal (later steps require the file).
+          $proof = @($all | Where-Object { [IO.Path]::GetFileName($_) -eq "INSTALL-PROOF.md" -and (Test-Path -LiteralPath $_) }) | Select-Object -First 1
+          if ($proof -and $proof -ne "ci-kit/INSTALL-PROOF.md") { Copy-Item -LiteralPath $proof "ci-kit/INSTALL-PROOF.md"; Write-Host "staged proof $proof" }
+          elseif (-not (Test-Path "ci-kit/INSTALL-PROOF.md")) {
+            Write-Host "WARN INSTALL-PROOF.md absent everywhere; synthesizing minimal"
+            "# Install proof (synthesized in CI: original absent)`nSide-by-side only, copied save, rollback = delete folder. See CI-ID.txt/hashes-all.txt." | Out-File "ci-kit/INSTALL-PROOF.md"
+          }
+          $patchAbs = (Resolve-Path -LiteralPath $patch.Path).Path
+          git -C src apply --check $patchAbs
+          if ($LASTEXITCODE -eq 0) {
+            git -C src apply $patchAbs; if ($LASTEXITCODE) { throw "APPLY failed after clean check" }
+            Write-Host "APPLIED exact on src $env:OPENMW_REV"
           } else {
-            git apply $patchRel; if ($LASTEXITCODE) { throw "apply failed" }
+            git -C src apply --reverse --check $patchAbs
+            if ($LASTEXITCODE -eq 0) { Write-Host "patch already applied in src; skipping apply" }
+            else {
+              git -C src apply --check --ignore-whitespace $patchAbs
+              if ($LASTEXITCODE -eq 0) {
+                Write-Host "WARN exact apply-check failed, ignore-whitespace passes (CRLF tree); applying that way"
+                git -C src apply --ignore-whitespace $patchAbs; if ($LASTEXITCODE) { throw "APPLY ignore-whitespace failed" }
+              } else {
+                git -C src apply --check -v $patchAbs
+                throw "APPLY-CHECK failed exact+reverse+ignore-whitespace on exact rev (verbose log above)"
+              }
+            }
           }
+          # Kit retained: staged ci-kit at workspace root, kit/ untouched.
+          if (-not (Test-Path ci-kit/ie-drag-paperdoll-clean.patch)) { throw "staged patch missing" }
+          Write-Host "VERIFY-V4 PASS"
       - shell: bash
         name: Deps versions env
-        run: sed '/^\s*#/d; /^\s*$/d' "${{ github.workspace }}/CI/deps_versions.msvc.sh" >> $GITHUB_ENV
+        run: sed '/^\s*#/d; /^\s*$/d' "${{ github.workspace }}/src/CI/deps_versions.msvc.sh" >> $GITHUB_ENV
       - name: Create dependency directories
         run: |
           mkdir -p ${{ github.workspace }}/deps
@@ -116,7 +161,7 @@ jobs:
       - uses: seanmiddleditch/gha-setup-ninja@v5
       - name: Configure OpenMW
         run: >
-          cmake -S . -B ${{ github.workspace }}/build -G Ninja
+          cmake -S src -B ${{ github.workspace }}/build -G Ninja
           -D CMAKE_BUILD_TYPE=RelWithDebInfo
           -D CMAKE_TOOLCHAIN_FILE='${{ github.workspace }}/deps/vcpkg-x64-windows-${{ env.MSVC }}-${{ env.VCPKG_TAG }}/scripts/buildsystems/vcpkg.cmake'
           -D CMAKE_PREFIX_PATH='${{ github.workspace }}/deps/Qt/${{ env.QT_VER }}/msvc2019_64'
@@ -182,6 +227,7 @@ jobs:
           @(
             "openmw_rev $env:OPENMW_REV"
             "head_sha $env:HEAD_SHA"
+            "kit_sha $env:KIT_SHA"
             "github_sha ${{ github.sha }}"
             "patch_sha256 $env:PATCH_SHA256"
             "patch_raw_sha256 $env:PATCH_RAW_SHA256"

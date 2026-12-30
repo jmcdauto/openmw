@@ -12,7 +12,7 @@ index e1c614d..274f0f6 100644
      Bug #2708: Launcher: the position of disabled content files is not saved
      Bug #4749: Refraction in the water shader causes artifacts
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index e7dd12c..018b2ba 100644
+index e7dd12c..c4a0500 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -57,6 +57,13 @@ option(BUILD_OPENCS_TESTS       "Build OpenMW Construction Set tests" OFF)
@@ -43,10 +43,10 @@ index e7dd12c..018b2ba 100644
      add_subdirectory(apps/components_tests)
  endif()
 +if (BUILD_COMPONENTS_TESTS)
-+    if (NOT TARGET components_tests)
-+        message(FATAL_ERROR "BUILD_COMPONENTS_TESTS=ON but target components_tests missing; refusing zero-test ctest")
++    if (NOT TARGET components-tests)
++        message(FATAL_ERROR "BUILD_COMPONENTS_TESTS=ON but target components-tests missing; refusing zero-test ctest")
 +    endif()
-+    add_test(NAME components_tests COMMAND components_tests
++    add_test(NAME components-tests COMMAND components-tests
 +             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 +endif()
  
@@ -57,10 +57,10 @@ index e7dd12c..018b2ba 100644
      add_subdirectory(apps/openmw_tests)
  endif()
 +if (BUILD_OPENMW_TESTS)
-+    if (NOT TARGET openmw_tests)
-+        message(FATAL_ERROR "BUILD_OPENMW_TESTS=ON but target openmw_tests missing; refusing zero-test ctest")
++    if (NOT TARGET openmw-tests)
++        message(FATAL_ERROR "BUILD_OPENMW_TESTS=ON but target openmw-tests missing; refusing zero-test ctest")
 +    endif()
-+    add_test(NAME openmw_tests COMMAND openmw_tests
++    add_test(NAME openmw-tests COMMAND openmw-tests
 +             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 +endif()
  

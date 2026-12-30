@@ -16,7 +16,7 @@ permissions:
   contents: read
 env:
   OPENMW_REV: f5641620fc052991563a42dc4b79923d0ebf1097
-  PATCH_SHA256: 5ce36fff3d6b04876cf2e1e77e0cec74277bc73dfd21c1d768279a128a24f35d
+  PATCH_SHA256: e007460e4f92a75bdc9f3c5a5b73e7d43dfad018b3c7c61b89dbdd18f8cff92a
   BRIDGE_SHA256: 9525e51779eb74b2fd03bcdc920f4b890a1db2ca70d4cd444bbd57c28f073839
   MSVC: "2022"
   AQT_VER: v3.1.15
@@ -167,7 +167,7 @@ jobs:
           -D CMAKE_PREFIX_PATH='${{ github.workspace }}/deps/Qt/${{ env.QT_VER }}/msvc2019_64'
           -D LuaJit_INCLUDE_DIR='${{ github.workspace }}/deps/vcpkg-x64-windows-${{ env.MSVC }}-${{ env.VCPKG_TAG }}/installed/x64-windows/include/luajit'
           -D LuaJit_LIBRARY='${{ github.workspace }}/deps/vcpkg-x64-windows-${{ env.MSVC }}-${{ env.VCPKG_TAG }}/installed/x64-windows/lib/lua51.lib'
-          -D BUILD_BENCHMARKS=OFF -D BUILD_COMPONENTS_TESTS=ON
+          -D BUILD_BENCHMARKS=OFF -D BUILD_TESTING=ON -D BUILD_COMPONENTS_TESTS=ON
           -D BUILD_OPENMW_TESTS=ON -D BUILD_OPENCS_TESTS=OFF
           -D OPENMW_USE_SYSTEM_SQLITE3=OFF -D OPENMW_USE_SYSTEM_YAML_CPP=OFF
           -D OPENMW_LTO_BUILD=ON -D CMAKE_EXPORT_COMPILE_COMMANDS=ON
@@ -177,19 +177,26 @@ jobs:
         shell: pwsh
         run: |
           $build = "${{ github.workspace }}/build"
-          # Discover test targets from Ninja itself (names vary by revision);
-          # zero test targets or zero registered tests fails the gate.
-          $targets = ninja -C $build -t targets all | ForEach-Object { ($_ -split ':')[0] } |
-            Where-Object { $_ -match 'test' -and $_ -notmatch '/' } | Sort-Object -Unique
-          if (-not $targets) { throw "no test targets found (ctest gate)" }
-          Write-Host "test targets: $($targets -join ', ')"
-          foreach ($t in $targets) {
+          # Exact upstream test targets (fuzzy 'test' matching also built
+          # niftest, which is not a test suite). Missing target = fail.
+          foreach ($t in @("components_tests","openmw_tests")) {
             cmake --build $build --target $t
-            if ($LASTEXITCODE) { throw "test target build failed: $t" }
+            if ($LASTEXITCODE) { throw "test target build failed/missing: $t" }
+            if (-not (Test-Path "$build/$t.exe")) { throw "test exe missing: $t.exe" }
           }
+          # Test exes need deps DLLs beside them / on PATH (copy step is later).
+          $bin = "${{ github.workspace }}/deps/vcpkg-x64-windows-${{ env.MSVC }}-${{ env.VCPKG_TAG }}/installed/x64-windows/bin"
+          cp $bin/*.dll $build
+          $env:PATH = "$bin;$build;$env:PATH"
+          # Registration comes from enable_testing()+add_test() in the patch;
+          # zero or missing suites fail, never masked.
           $listed = ctest --test-dir $build -N
           Write-Host ($listed -join "`n")
-          if (($listed -join "`n") -match 'Total Tests: 0') { throw "ctest registered zero tests" }
+          $joined = $listed -join "`n"
+          if ($joined -match 'Total Tests: 0') { throw "ctest registered zero tests" }
+          foreach ($t in @("components_tests","openmw_tests")) {
+            if ($joined -notmatch [regex]::Escape($t)) { throw "ctest missing registered test: $t" }
+          }
           ctest --test-dir $build --output-on-failure
           if ($LASTEXITCODE) { throw "ctest failed" }
       - name: Copy DLLs, require exe/osgPlugins, smoke, hash everything shipped

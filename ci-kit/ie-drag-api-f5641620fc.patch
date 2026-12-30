@@ -1,0 +1,869 @@
+diff --git aa/CHANGELOG.md bb/CHANGELOG.md
+index e1c614d..a4177ce 100644
+--- aa/CHANGELOG.md
++++ bb/CHANGELOG.md
+@@ -1,6 +1,8 @@
+ 0.52.0
+ ------
+ 
++    Feature: Lua API (openmw.ui) item drag-and-drop bridge: getDraggedItem/startDrag/completeDrag/cancelDrag (API revision 168)
++
+     Bug #2633: Problems with water and transparent objects
+     Bug #2708: Launcher: the position of disabled content files is not saved
+     Bug #4749: Refraction in the water shader causes artifacts
+diff --git aa/CMakeLists.txt bb/CMakeLists.txt
+index e7dd12c..3fcc583 100644
+--- aa/CMakeLists.txt
++++ bb/CMakeLists.txt
+@@ -92,7 +92,7 @@ message(STATUS "Configuring OpenMW...")
+ set(OPENMW_VERSION_MAJOR 0)
+ set(OPENMW_VERSION_MINOR 52)
+ set(OPENMW_VERSION_RELEASE 0)
+-set(OPENMW_LUA_API_REVISION 167)
++set(OPENMW_LUA_API_REVISION 168)
+ set(OPENMW_POSTPROCESSING_API_REVISION 5)
+ 
+ set(OPENMW_VERSION_COMMITHASH "")
+diff --git aa/apps/openmw/mwbase/windowmanager.hpp bb/apps/openmw/mwbase/windowmanager.hpp
+index 4c1caea..ca43729 100644
+--- aa/apps/openmw/mwbase/windowmanager.hpp
++++ bb/apps/openmw/mwbase/windowmanager.hpp
+@@ -70,6 +70,7 @@ namespace MWGui
+     class CountDialog;
+     class ScrollWindow;
+     class BookWindow;
++    class DragAndDrop;
+     class InventoryWindow;
+     class ContainerWindow;
+     class DialogueWindow;
+@@ -156,6 +157,7 @@ namespace MWBase
+ 
+         /// \todo investigate, if we really need to expose every single lousy UI element to the outside world
+         virtual MWGui::InventoryWindow* getInventoryWindow() = 0;
++        virtual MWGui::DragAndDrop* getDragAndDrop() = 0;
+         virtual MWGui::CountDialog* getCountDialog() = 0;
+         virtual MWGui::ConfirmationDialog* getConfirmationDialog() = 0;
+         virtual MWGui::TradeWindow* getTradeWindow() = 0;
+diff --git aa/apps/openmw/mwgui/containeritemmodel.hpp bb/apps/openmw/mwgui/containeritemmodel.hpp
+index 08ab7e7..dac2d42 100644
+--- aa/apps/openmw/mwgui/containeritemmodel.hpp
++++ bb/apps/openmw/mwgui/containeritemmodel.hpp
+@@ -35,6 +35,7 @@ namespace MWGui
+         void update() override;
+ 
+         bool usesContainer(const MWWorld::Ptr& container) override;
++        MWWorld::Ptr getSourceObject() const override { return mItemSources.empty() ? MWWorld::Ptr() : mItemSources.front().first; }
+ 
+     protected:
+         MWWorld::Ptr addItem(const ItemStack& item, size_t count, bool allowAutoEquip = true) override;
+diff --git aa/apps/openmw/mwgui/draganddrop.cpp bb/apps/openmw/mwgui/draganddrop.cpp
+index 6e41d47..cffd2a6 100644
+--- aa/apps/openmw/mwgui/draganddrop.cpp
++++ bb/apps/openmw/mwgui/draganddrop.cpp
+@@ -5,18 +5,36 @@
+ #include <MyGUI_ControllerManager.h>
+ #include <MyGUI_Gui.h>
+ 
++#include <components/debug/debuglog.hpp>
++
+ #include "../mwbase/environment.hpp"
+ #include "../mwbase/windowmanager.hpp"
++#include "../mwbase/world.hpp"
+ 
+ #include "../mwworld/class.hpp"
+ 
++#include "companionitemmodel.hpp"
++#include "containeritemmodel.hpp"
+ #include "controllers.hpp"
++#include "inventoryitemmodel.hpp"
++#include "pickpocketitemmodel.hpp"
++#include "tradeitemmodel.hpp"
+ #include "inventorywindow.hpp"
+ #include "itemview.hpp"
+ #include "sortfilteritemmodel.hpp"
+ 
+ namespace MWGui
+ {
++    namespace
++    {
++        // First-build diagnostic drag log (acceptance matrix gate G3):
++        // one line per state transition in openmw.log, removable after proof.
++        void logDrag(const char* event, std::uint64_t generation, std::size_t count, const char* detail)
++        {
++            Log(Debug::Info) << "[IEDrag] event=" << event << " gen=" << generation << " count=" << count
++                             << " " << detail;
++        }
++    }
+ 
+     DragAndDrop::DragAndDrop()
+         : mIsOnDragAndDrop(false)
+@@ -25,6 +43,10 @@ namespace MWGui
+         , mSourceView(nullptr)
+         , mSourceSortModel(nullptr)
+         , mDraggedCount(0)
++        , mOriginalSourceKind(SourceKind::Player)
++        , mBackendMovedToPlayer(false)
++        , mStartedByLua(false)
++        , mGeneration(0)
+     {
+     }
+ 
+@@ -37,6 +59,13 @@ namespace MWGui
+         mSourceView = sourceView;
+         mSourceSortModel = sortModel;
+ 
++        // Capture the original source before the backend move below rewrites
++        // mSourceModel/mSourceSortModel to the player's (Lua drag bridge).
++        mOriginalSourceKind = deriveSourceKind(sourceModel, mItem);
++        mOriginalSourceObject = sourceModel->getSourceObject();
++        mBackendMovedToPlayer = false;
++        ++mGeneration;
++
+         // If picking up an item that isn't from the player's inventory, the item gets added to player inventory backend
+         // immediately, even though it's still floating beneath the mouse cursor. A bit counterintuitive,
+         // but this is how it works in vanilla, and not doing so would break quests (BM_beasts for instance).
+@@ -48,16 +77,35 @@ namespace MWGui
+             playerModel->update();
+ 
+             ItemModel::ModelIndex newIndex = -1;
+-            for (size_t i = 0; i < playerModel->getItemCount(); ++i)
++            if (!item.isEmpty())
+             {
+-                if (playerModel->getItem(static_cast<ItemModel::ModelIndex>(i)).mBase == item)
++                for (size_t i = 0; i < playerModel->getItemCount(); ++i)
+                 {
+-                    newIndex = static_cast<ItemModel::ModelIndex>(i);
+-                    break;
++                    if (playerModel->getItem(static_cast<ItemModel::ModelIndex>(i)).mBase == item)
++                    {
++                        newIndex = static_cast<ItemModel::ModelIndex>(i);
++                        break;
++                    }
+                 }
+             }
++            if (newIndex < 0)
++            {
++                // Backend move failed or its result cannot be located; abort
++                // the drag instead of indexing with -1 (TradeItemModel::getItem
++                // throws). The item stays wherever the move left it (source or
++                // player inventory); it is not lost and no drag starts.
++                mSourceModel = nullptr;
++                mSourceView = nullptr;
++                mSourceSortModel = nullptr;
++                mDraggedCount = 0;
++                mStartedByLua = false;
++                mIsOnDragAndDrop = false;
++                logDrag("start-abort", mGeneration, 0, "backend-move-failed");
++                return;
++            }
+             mItem = playerModel->getItem(newIndex);
+             mSourceModel = playerModel;
++            mBackendMovedToPlayer = true;
+ 
+             SortFilterItemModel* playerFilterModel
+                 = MWBase::Environment::get().getWindowManager()->getInventoryWindow()->getSortFilterModel();
+@@ -93,8 +141,10 @@ namespace MWGui
+ 
+         mIsOnDragAndDrop = true;
+ 
++        logDrag("start", mGeneration, mDraggedCount, mBackendMovedToPlayer ? "backend=player" : "backend=source");
+         // Update item view after completing drag-and-drop setup
+-        mSourceView->update();
++        if (mSourceView)
++            mSourceView->update();
+     }
+ 
+     void DragAndDrop::drop(ItemModel* targetModel, ItemView* targetView, bool playSound)
+@@ -128,7 +178,8 @@ namespace MWGui
+         MWBase::Environment::get().getWindowManager()->getInventoryWindow()->updateItemView();
+ 
+         // We need to update the view since an other item could be auto-equipped.
+-        mSourceView->update();
++        if (mSourceView)
++            mSourceView->update();
+     }
+ 
+     void DragAndDrop::update()
+@@ -161,9 +212,13 @@ namespace MWGui
+             return;
+         }
+ 
+-        mDraggedWidget->setCount(static_cast<int>(mDraggedCount));
+-        mSourceSortModel->clearDragItems();
+-        mSourceSortModel->addDragItem(mItem.mBase, mDraggedCount);
++        if (mDraggedWidget)
++            mDraggedWidget->setCount(static_cast<int>(mDraggedCount));
++        if (mSourceSortModel)
++        {
++            mSourceSortModel->clearDragItems();
++            mSourceSortModel->addDragItem(mItem.mBase, mDraggedCount);
++        }
+     }
+ 
+     void DragAndDrop::onFrame()
+@@ -174,8 +229,14 @@ namespace MWGui
+ 
+     void DragAndDrop::finish()
+     {
++        logDrag("finish", mGeneration, mDraggedCount, "");
+         mIsOnDragAndDrop = false;
+-        mSourceSortModel->clearDragItems();
++        mOriginalSourceKind = SourceKind::Player;
++        mOriginalSourceObject = MWWorld::Ptr();
++        mBackendMovedToPlayer = false;
++        mStartedByLua = false;
++        if (mSourceSortModel)
++            mSourceSortModel->clearDragItems();
+         // since mSourceView doesn't get updated in drag()
+         MWBase::Environment::get().getWindowManager()->getInventoryWindow()->updateItemView();
+ 
+@@ -188,4 +249,267 @@ namespace MWGui
+         MWBase::Environment::get().getWindowManager()->setDragDrop(false);
+     }
+ 
++    DragAndDrop::SourceKind DragAndDrop::deriveSourceKind(ItemModel* sourceModel, const ItemStack& item) const
++    {
++        if (dynamic_cast<PickpocketItemModel*>(sourceModel))
++            return SourceKind::Pickpocket;
++        if (item.mType == ItemStack::Type_Barter)
++            return SourceKind::Barter;
++        if (dynamic_cast<CompanionItemModel*>(sourceModel))
++            return SourceKind::Companion;
++        if (dynamic_cast<ContainerItemModel*>(sourceModel))
++            return SourceKind::Container;
++        if (auto* trade = dynamic_cast<TradeItemModel*>(sourceModel))
++            return trade->getSourceObject().isEmpty() ? SourceKind::Player : SourceKind::Barter;
++        if (auto* inventory = dynamic_cast<InventoryItemModel*>(sourceModel))
++        {
++            MWWorld::Ptr actor = inventory->getSourceObject();
++            MWWorld::Ptr player = MWBase::Environment::get().getWorld()->getPlayerPtr();
++            return (!actor.isEmpty() && actor == player) ? SourceKind::Player : SourceKind::Container;
++        }
++        return SourceKind::Lua;
++    }
++
++    DragAndDrop::Result DragAndDrop::refuse(const char* reason) const
++    {
++        Result result;
++        result.mOk = false;
++        result.mReason = reason;
++        result.mRemaining = mIsOnDragAndDrop ? mDraggedCount : 0;
++        logDrag("refuse", mGeneration, mDraggedCount, reason);
++        return result;
++    }
++
++    void DragAndDrop::playDownSound() const
++    {
++        const ESM::RefId& sound = mItem.mBase.getClass().getDownSoundId(mItem.mBase);
++        MWBase::Environment::get().getWindowManager()->playSound(sound);
++    }
++
++    void DragAndDrop::reduceOrFinish(std::size_t completedCount)
++    {
++        if (completedCount >= mDraggedCount)
++            finish();
++        else
++            updateDraggedCount(mDraggedCount - completedCount);
++    }
++
++    namespace
++    {
++        // Build a temporary model for a container/actor object. The model is
++        // only used for the duration of one bridge call; DragAndDrop never
++        // keeps pointing at it (non-player starts rewrite mSourceModel to the
++        // player's model, and completions move out of the player's model).
++        std::unique_ptr<ItemModel> makeModelForObject(const MWWorld::Ptr& object)
++        {
++            if (object.isEmpty())
++                return nullptr;
++            if (object.getClass().hasInventoryStore(object))
++                return std::make_unique<InventoryItemModel>(object);
++            if (object.getType() == ESM::REC_CONT)
++                return std::make_unique<ContainerItemModel>(object);
++            return nullptr;
++        }
++
++        // Engine-derived legitimacy for a Lua-named non-player source/target
++        // (patch-review finding 2): Lua assertion is never trusted. The object
++        // must be in the player's cell within activation range while a GUI
++        // mode is open, never during barter, and a living actor is only
++        // legitimate while the companion window mode is open (otherwise this
++        // would bypass pickpocket mechanics / barter). Dead actors (loot)
++        // and containers pass on range alone.
++        bool isLegitimateDragObject(const MWWorld::Ptr& object, const MWWorld::Ptr& player)
++        {
++            if (object.isEmpty() || object == player)
++                return true;
++            MWBase::WindowManager* windowManager = MWBase::Environment::get().getWindowManager();
++            if (!windowManager->isGuiMode() || windowManager->containsMode(GM_Barter))
++                return false;
++            if (object.getCell() != player.getCell())
++                return false;
++            const float maxDistance = MWBase::Environment::get().getWorld()->getMaxActivationDistance();
++            if (maxDistance > 0)
++            {
++                const auto delta = object.getRefData().getPosition().asVec3()
++                    - player.getRefData().getPosition().asVec3();
++                if (delta.length() > maxDistance)
++                    return false;
++            }
++            if (object.getClass().isActor() && !object.getClass().getCreatureStats(object).isDead()
++                && !windowManager->containsMode(GM_Companion))
++                return false;
++            return true;
++        }
++
++        ItemModel::ModelIndex findItem(ItemModel* model, const MWWorld::Ptr& item)
++        {
++            model->update();
++            for (size_t i = 0; i < model->getItemCount(); ++i)
++            {
++                if (model->getItem(static_cast<ItemModel::ModelIndex>(i)).mBase == item)
++                    return static_cast<ItemModel::ModelIndex>(i);
++            }
++            return -1;
++        }
++    }
++
++    DragAndDrop::Result DragAndDrop::startDragFromLua(
++        const MWWorld::Ptr& item, std::size_t count, const MWWorld::Ptr& source)
++    {
++        if (mIsOnDragAndDrop)
++            return refuse("already-dragging");
++        if (item.isEmpty() || count == 0)
++            return refuse("bad-count");
++
++        ItemModel* playerModel = MWBase::Environment::get().getWindowManager()->getInventoryWindow()->getModel();
++        MWWorld::Ptr player = MWBase::Environment::get().getWorld()->getPlayerPtr();
++        const bool fromPlayer = source.isEmpty() || source == player;
++
++        if (!fromPlayer && !isLegitimateDragObject(source, player))
++            return refuse("source-not-legitimate");
++
++        std::unique_ptr<ItemModel> ownedModel;
++        ItemModel* model = playerModel;
++        if (!fromPlayer)
++        {
++            ownedModel = makeModelForObject(source);
++            if (!ownedModel)
++                return refuse("bad-source");
++            model = ownedModel.get();
++        }
++
++        const ItemModel::ModelIndex index = findItem(model, item);
++        if (index < 0)
++            return refuse("not-in-source");
++        const ItemStack stack = model->getItem(index);
++        if (count > stack.mCount)
++            return refuse("bad-count");
++        if (stack.mType == ItemStack::Type_Equipped)
++            return refuse("equipped");
++        if (stack.mType == ItemStack::Type_Barter)
++            return refuse("trade-source");
++        if (!fromPlayer && (stack.mFlags & ItemStack::Flag_Bound))
++            return refuse("bound");
++        if (!model->allowedToUseItems())
++            return refuse("source-not-legitimate");
++        if (!model->onTakeItem(item, static_cast<int>(count)))
++            return refuse("take-refused");
++
++        mStartedByLua = true;
++        startDrag(index, nullptr, model, nullptr, count);
++        if (!mIsOnDragAndDrop)
++            return refuse("move-failed");
++        // startDrag captured the original source; mark Lua origin only when
++        // the source would otherwise read as a plain container, so barter /
++        // pickpocket / companion kinds stay accurate for later refusals.
++        if (mOriginalSourceKind == SourceKind::Container && !fromPlayer)
++            mOriginalSourceKind = SourceKind::Lua;
++
++        Result result;
++        result.mOk = true;
++        result.mRemaining = mDraggedCount;
++        return result;
++    }
++
++    DragAndDrop::Result DragAndDrop::completeDragFromLua(
++        const MWWorld::Ptr& target, bool claimedByLua, std::size_t count, std::uint64_t generation)
++    {
++        if (!mIsOnDragAndDrop)
++            return refuse("no-drag");
++        if (generation != 0 && generation != mGeneration)
++            return refuse("stale-generation");
++        if (mOriginalSourceKind == SourceKind::Barter || mOriginalSourceKind == SourceKind::Pickpocket)
++            return refuse("trade-source");
++        if (count == 0)
++            count = mDraggedCount;
++        if (count > mDraggedCount)
++            return refuse("bad-count");
++
++        const bool bound = (mItem.mFlags & ItemStack::Flag_Bound) != 0;
++        MWWorld::Ptr player = MWBase::Environment::get().getWorld()->getPlayerPtr();
++
++        if (claimedByLua)
++        {
++            // Engine cannot verify a virtual Lua target, so a bound item is
++            // never claimed (it may only return to the player via cancel);
++            // no Lua-supplied assertion can override this.
++            if (bound)
++                return refuse("bound");
++            logDrag("claim", mGeneration, count, "claimedByLua");
++            playDownSound();
++            reduceOrFinish(count);
++            Result result;
++            result.mOk = true;
++            result.mRemaining = mIsOnDragAndDrop ? mDraggedCount : 0;
++            return result;
++        }
++
++        if (target.isEmpty())
++            return refuse("target-invalid");
++        if (bound && target != player && target != mOriginalSourceObject)
++            return refuse("bound");
++        if (!isLegitimateDragObject(target, player))
++            return refuse("target-not-legitimate");
++
++        if (target != player)
++        {
++            std::unique_ptr<ItemModel> targetModel = makeModelForObject(target);
++            if (!targetModel)
++                return refuse("target-invalid");
++            // Vanilla capacity / allowed-to-insert gate (container model).
++            if (!targetModel->onDropItem(mItem.mBase, static_cast<int>(count)))
++                return refuse("capacity");
++            MWWorld::Ptr moved = mSourceModel->moveItem(mItem, count, targetModel.get());
++            if (moved.isEmpty())
++                return refuse("move-failed");
++            targetModel->update();
++        }
++
++        logDrag("complete", mGeneration, count, target == player ? "target=player" : "target=object");
++        mSourceModel->update();
++        playDownSound();
++        reduceOrFinish(count);
++        MWBase::Environment::get().getWindowManager()->getInventoryWindow()->updateItemView();
++
++        Result result;
++        result.mOk = true;
++        result.mRemaining = mIsOnDragAndDrop ? mDraggedCount : 0;
++        return result;
++    }
++
++    DragAndDrop::Result DragAndDrop::cancelDragFromLua(bool returnToSource)
++    {
++        if (!mIsOnDragAndDrop)
++            return refuse("no-drag");
++        // Never let Lua cancel convert a merchant/pickpocket item, already
++        // moved into the player backend, into a free player item.
++        if (mOriginalSourceKind == SourceKind::Barter || mOriginalSourceKind == SourceKind::Pickpocket)
++            return refuse("trade-source");
++
++        Result result;
++        result.mOk = true;
++        if (returnToSource && mBackendMovedToPlayer && !mOriginalSourceObject.isEmpty())
++        {
++            std::unique_ptr<ItemModel> sourceModel = makeModelForObject(mOriginalSourceObject);
++            if (sourceModel && sourceModel->onDropItem(mItem.mBase, static_cast<int>(mDraggedCount)))
++            {
++                MWWorld::Ptr moved = mSourceModel->moveItem(mItem, mDraggedCount, sourceModel.get());
++                result.mReturnedToSource = !moved.isEmpty();
++                if (result.mReturnedToSource)
++                {
++                    sourceModel->update();
++                    mSourceModel->update();
++                }
++            }
++            // If returning is impossible the item stays in the player
++            // inventory backend; it is never lost to honour a cancel.
++        }
++        logDrag("cancel", mGeneration, mDraggedCount,
++            result.mReturnedToSource ? "returned-to-source" : "stays-player-backend");
++        finish();
++        MWBase::Environment::get().getWindowManager()->getInventoryWindow()->updateItemView();
++        result.mRemaining = 0;
++        return result;
++    }
++
+ }
+diff --git aa/apps/openmw/mwgui/draganddrop.hpp bb/apps/openmw/mwgui/draganddrop.hpp
+index 5879d1f..d0b4689 100644
+--- aa/apps/openmw/mwgui/draganddrop.hpp
++++ bb/apps/openmw/mwgui/draganddrop.hpp
+@@ -5,6 +5,8 @@
+ #include "itemwidget.hpp"
+ 
+ #include <cstddef>
++#include <cstdint>
++#include <string>
+ 
+ namespace MyGUI
+ {
+@@ -20,6 +22,29 @@ namespace MWGui
+     class DragAndDrop
+     {
+     public:
++        /// Where a drag originally started, captured before the non-player pickup
++        /// backend move rewrites the source model to the player's.
++        enum class SourceKind
++        {
++            Player,
++            Container,
++            Companion,
++            Barter,
++            Pickpocket,
++            Lua,
++        };
++
++        /// Outcome of a Lua drag-bridge operation. Ordinary refusals are reported
++        /// here instead of throwing; on refusal the drag remains active unless
++        /// the reason is "no-drag".
++        struct Result
++        {
++            bool mOk = false;
++            std::string mReason;
++            std::size_t mRemaining = 0;
++            bool mReturnedToSource = false;
++        };
++
+         bool mIsOnDragAndDrop;
+         ItemWidget* mDraggedWidget;
+         ItemModel* mSourceModel;
+@@ -28,6 +53,12 @@ namespace MWGui
+         ItemStack mItem;
+         std::size_t mDraggedCount;
+ 
++        SourceKind mOriginalSourceKind;
++        MWWorld::Ptr mOriginalSourceObject;
++        bool mBackendMovedToPlayer;
++        bool mStartedByLua;
++        std::uint64_t mGeneration;
++
+         DragAndDrop();
+ 
+         void startDrag(int index, SortFilterItemModel* sortModel, ItemModel* sourceModel, ItemView* sourceView,
+@@ -39,8 +70,37 @@ namespace MWGui
+ 
+         void finish();
+ 
++        /// Lua bridge (openmw.ui). All functions are synchronous and must be
++        /// called on the main thread, like the rest of DragAndDrop.
++        /// Start the real engine drag for \a item. Empty \a source means the
++        /// player's inventory; otherwise the item must be in \a source
++        /// (container or actor) and the usual non-player pickup backend move
++        /// applies. Equipped items and bound items from a non-player source
++        /// are refused. A non-player source must be engine-legitimate: same
++        /// cell, within activation range, GUI mode open, not barter, and a
++        /// living actor only while the companion mode is open.
++        Result startDragFromLua(const MWWorld::Ptr& item, std::size_t count, const MWWorld::Ptr& source);
++        /// Claim the active drag into a Lua target. With \a claimedByLua the
++        /// engine only ends/reduces the drag and the item stays in the player
++        /// inventory backend for Lua to transfer. Otherwise \a target must be
++        /// a container/actor object and the engine moves \a count into it with
++        /// vanilla bound/capacity checks. \a count 0 means the whole drag.
++        /// \a generation 0 means "any"; otherwise it must match the active drag.
++        /// Bound items are never claimed; a non-player \a target must pass the
++        /// same engine legitimacy check as a startDrag source.
++        Result completeDragFromLua(
++            const MWWorld::Ptr& target, bool claimedByLua, std::size_t count, std::uint64_t generation);
++        /// End the active drag. With \a returnToSource, a backend-moved item is
++        /// moved back to its original source if that is still possible; the
++        /// item is never lost if it is not. Barter/pickpocket drags are refused.
++        Result cancelDragFromLua(bool returnToSource);
++
+     private:
+         void updateDraggedCount(std::size_t desiredCount);
++        SourceKind deriveSourceKind(ItemModel* sourceModel, const ItemStack& item) const;
++        Result refuse(const char* reason) const;
++        void playDownSound() const;
++        void reduceOrFinish(std::size_t completedCount);
+     };
+ 
+ }
+diff --git aa/apps/openmw/mwgui/inventoryitemmodel.hpp bb/apps/openmw/mwgui/inventoryitemmodel.hpp
+index 636d3be..7eac7e8 100644
+--- aa/apps/openmw/mwgui/inventoryitemmodel.hpp
++++ bb/apps/openmw/mwgui/inventoryitemmodel.hpp
+@@ -24,6 +24,7 @@ namespace MWGui
+         void update() override;
+ 
+         bool usesContainer(const MWWorld::Ptr& container) override;
++        MWWorld::Ptr getSourceObject() const override { return mActor; }
+ 
+     protected:
+         MWWorld::Ptr addItem(const ItemStack& item, size_t count, bool allowAutoEquip = true) override;
+diff --git aa/apps/openmw/mwgui/itemmodel.hpp bb/apps/openmw/mwgui/itemmodel.hpp
+index dd094e8..34ab59e 100644
+--- aa/apps/openmw/mwgui/itemmodel.hpp
++++ bb/apps/openmw/mwgui/itemmodel.hpp
+@@ -74,6 +74,9 @@ namespace MWGui
+ 
+         virtual bool usesContainer(const MWWorld::Ptr& container) = 0;
+ 
++        /// Object this model draws items from (actor/container/merchant), empty if none.
++        virtual MWWorld::Ptr getSourceObject() const { return MWWorld::Ptr(); }
++
+     protected:
+         virtual MWWorld::Ptr addItem(const ItemStack& item, size_t count, bool allowAutoEquip = true) = 0;
+         virtual MWWorld::Ptr copyItem(const ItemStack& item, size_t count, bool allowAutoEquip = true) = 0;
+diff --git aa/apps/openmw/mwgui/pickpocketitemmodel.hpp bb/apps/openmw/mwgui/pickpocketitemmodel.hpp
+index f1d84f2..e25a4c8 100644
+--- aa/apps/openmw/mwgui/pickpocketitemmodel.hpp
++++ bb/apps/openmw/mwgui/pickpocketitemmodel.hpp
+@@ -20,6 +20,7 @@ namespace MWGui
+         void onClose() override;
+         bool onDropItem(const MWWorld::Ptr& item, int count) override;
+         bool onTakeItem(const MWWorld::Ptr& item, int count) override;
++        MWWorld::Ptr getSourceObject() const override { return mActor; }
+ 
+     protected:
+         MWWorld::Ptr mActor;
+diff --git aa/apps/openmw/mwgui/tradeitemmodel.hpp bb/apps/openmw/mwgui/tradeitemmodel.hpp
+index 856f335..3810bf9 100644
+--- aa/apps/openmw/mwgui/tradeitemmodel.hpp
++++ bb/apps/openmw/mwgui/tradeitemmodel.hpp
+@@ -21,6 +21,7 @@ namespace MWGui
+         size_t getItemCount() override;
+ 
+         void update() override;
++        MWWorld::Ptr getSourceObject() const override { return mMerchant; }
+ 
+         void borrowItemFromUs(ModelIndex itemIndex, size_t count);
+ 
+diff --git aa/apps/openmw/mwgui/windowmanagerimp.cpp bb/apps/openmw/mwgui/windowmanagerimp.cpp
+index 2c27ece..c34d249 100644
+--- aa/apps/openmw/mwgui/windowmanagerimp.cpp
++++ bb/apps/openmw/mwgui/windowmanagerimp.cpp
+@@ -1671,6 +1671,11 @@ namespace MWGui
+     {
+         return mInventoryWindow;
+     }
++
++    MWGui::DragAndDrop* WindowManager::getDragAndDrop()
++    {
++        return mDragAndDrop.get();
++    }
+     MWGui::CountDialog* WindowManager::getCountDialog()
+     {
+         return mCountDialog;
+diff --git aa/apps/openmw/mwgui/windowmanagerimp.hpp bb/apps/openmw/mwgui/windowmanagerimp.hpp
+index 10b9400..047fdd4 100644
+--- aa/apps/openmw/mwgui/windowmanagerimp.hpp
++++ bb/apps/openmw/mwgui/windowmanagerimp.hpp
+@@ -184,6 +184,7 @@ namespace MWGui
+ 
+         /// \todo investigate, if we really need to expose every single lousy UI element to the outside world
+         MWGui::InventoryWindow* getInventoryWindow() override;
++        MWGui::DragAndDrop* getDragAndDrop() override;
+         MWGui::CountDialog* getCountDialog() override;
+         MWGui::ConfirmationDialog* getConfirmationDialog() override;
+         MWGui::TradeWindow* getTradeWindow() override;
+diff --git aa/apps/openmw/mwlua/uibindings.cpp bb/apps/openmw/mwlua/uibindings.cpp
+index ca23f4c..7a1bfac 100644
+--- aa/apps/openmw/mwlua/uibindings.cpp
++++ bb/apps/openmw/mwlua/uibindings.cpp
+@@ -30,6 +30,9 @@
+ #include "../mwbase/statemanager.hpp"
+ #include "../mwbase/windowmanager.hpp"
+ 
++#include "../mwgui/draganddrop.hpp"
++#include "object.hpp"
++
+ #include <format>
+ 
+ namespace sol
+@@ -407,6 +410,132 @@ namespace MWLua
+                 static_cast<float>(Settings::video().mResolutionX), static_cast<float>(Settings::video().mResolutionY));
+         };
+ 
++        // Item drag-and-drop bridge (player context only). Synchronous:
++        // Lua must be able to claim a drag in the same click that sees it.
++        const bool playerContext = context.mType == Context::Local;
++        auto dragResultTable = [](sol::this_state thisState, const MWGui::DragAndDrop::Result& result,
++                                   std::uint64_t generation) {
++            sol::table res(thisState, sol::create);
++            res["ok"] = result.mOk;
++            if (!result.mReason.empty())
++                res["reason"] = result.mReason;
++            res["remaining"] = result.mRemaining;
++            res["returnedToSource"] = result.mReturnedToSource;
++            res["generation"] = generation;
++            return res;
++        };
++        auto dragRefusal = [dragResultTable](sol::this_state thisState, const char* reason) {
++            MWGui::DragAndDrop::Result result;
++            result.mReason = reason;
++            return dragResultTable(thisState, result, 0);
++        };
++        api["getDraggedItem"] = [windowManager, playerContext](sol::this_state thisState) -> sol::object {
++            if (!playerContext)
++                return sol::nil;
++            MWGui::DragAndDrop* drag = windowManager->getDragAndDrop();
++            if (!drag || !drag->mIsOnDragAndDrop)
++                return sol::nil;
++            sol::table res(thisState, sol::create);
++            res["item"] = LObject(drag->mItem.mBase);
++            res["count"] = drag->mDraggedCount;
++            res["generation"] = drag->mGeneration;
++            res["bound"] = (drag->mItem.mFlags & MWGui::ItemStack::Flag_Bound) != 0;
++            res["backendInPlayerInventory"] = drag->mBackendMovedToPlayer
++                || drag->mOriginalSourceKind == MWGui::DragAndDrop::SourceKind::Player;
++            sol::table source(thisState, sol::create);
++            switch (drag->mOriginalSourceKind)
++            {
++                case MWGui::DragAndDrop::SourceKind::Player:
++                    source["kind"] = "player";
++                    break;
++                case MWGui::DragAndDrop::SourceKind::Container:
++                    source["kind"] = "container";
++                    break;
++                case MWGui::DragAndDrop::SourceKind::Companion:
++                    source["kind"] = "companion";
++                    break;
++                case MWGui::DragAndDrop::SourceKind::Barter:
++                    source["kind"] = "barter";
++                    break;
++                case MWGui::DragAndDrop::SourceKind::Pickpocket:
++                    source["kind"] = "pickpocket";
++                    break;
++                case MWGui::DragAndDrop::SourceKind::Lua:
++                    source["kind"] = "lua";
++                    break;
++            }
++            if (!drag->mOriginalSourceObject.isEmpty())
++                source["object"] = LObject(drag->mOriginalSourceObject);
++            res["source"] = source;
++            return res;
++        };
++        api["startDrag"] = [windowManager, playerContext, dragResultTable, dragRefusal](
++                               sol::this_state thisState, const sol::object& item, std::size_t count,
++                               sol::optional<sol::table> options) {
++            if (!playerContext)
++                return dragRefusal(thisState, "player-context-only");
++            if (!item.is<LObject>())
++                throw std::runtime_error("Game object expected");
++            MWWorld::Ptr source;
++            if (options)
++            {
++                sol::object sourceObj = LuaUtil::getFieldOrNil(*options, "source");
++                if (sourceObj != sol::nil)
++                {
++                    if (!sourceObj.is<LObject>())
++                        throw std::runtime_error("Game object expected");
++                    source = sourceObj.as<LObject>().ptr();
++                }
++            }
++            MWGui::DragAndDrop* drag = windowManager->getDragAndDrop();
++            if (!drag)
++                return dragRefusal(thisState, "unavailable");
++            auto result = drag->startDragFromLua(item.as<LObject>().ptr(), count, source);
++            return dragResultTable(thisState, result, drag->mGeneration);
++        };
++        api["completeDrag"] = [windowManager, playerContext, dragResultTable, dragRefusal](
++                                  sol::this_state thisState, sol::optional<sol::table> options) {
++            if (!playerContext)
++                return dragRefusal(thisState, "player-context-only");
++            MWWorld::Ptr target;
++            bool claimedByLua = false;
++            std::size_t count = 0;
++            std::uint64_t generation = 0;
++            if (options)
++            {
++                sol::object targetObj = LuaUtil::getFieldOrNil(*options, "target");
++                if (targetObj != sol::nil)
++                {
++                    if (!targetObj.is<LObject>())
++                        throw std::runtime_error("Game object expected");
++                    target = targetObj.as<LObject>().ptr();
++                }
++                claimedByLua = LuaUtil::getValueOrDefault(LuaUtil::getFieldOrNil(*options, "claimedByLua"), false);
++                count = LuaUtil::getValueOrDefault(LuaUtil::getFieldOrNil(*options, "count"), std::size_t(0));
++                generation
++                    = LuaUtil::getValueOrDefault(LuaUtil::getFieldOrNil(*options, "generation"), std::uint64_t(0));
++            }
++            MWGui::DragAndDrop* drag = windowManager->getDragAndDrop();
++            if (!drag)
++                return dragRefusal(thisState, "unavailable");
++            auto result = drag->completeDragFromLua(target, claimedByLua, count, generation);
++            return dragResultTable(thisState, result, drag->mGeneration);
++        };
++        api["cancelDrag"] = [windowManager, playerContext, dragResultTable, dragRefusal](
++                                sol::this_state thisState, sol::optional<sol::table> options) {
++            if (!playerContext)
++                return dragRefusal(thisState, "player-context-only");
++            bool returnToSource = true;
++            if (options)
++                returnToSource
++                    = LuaUtil::getValueOrDefault(LuaUtil::getFieldOrNil(*options, "returnToSource"), true);
++            MWGui::DragAndDrop* drag = windowManager->getDragAndDrop();
++            if (!drag)
++                return dragRefusal(thisState, "unavailable");
++            auto result = drag->cancelDragFromLua(returnToSource);
++            return dragResultTable(thisState, result, drag->mGeneration);
++        };
++
+         api["_getAllUiModes"] = [](sol::this_state thisState) {
+             sol::table res(thisState, sol::create);
+             for (const auto& [_, name] : modeToName)
+diff --git aa/files/lua_api/openmw/ui.lua bb/files/lua_api/openmw/ui.lua
+index b603817..5d05591 100644
+--- aa/files/lua_api/openmw/ui.lua
++++ bb/files/lua_api/openmw/ui.lua
+@@ -46,6 +46,58 @@
+ -- @function [parent=#ui] getCursor
+ -- @return #CursorResource cursor
+ 
++--- Item drag-and-drop bridge. Player context only; in other contexts
++-- `getDraggedItem` returns `nil` and the other functions refuse with
++-- reason `"player-context-only"`. Drag state is transient and is not saved.
++-- @type DraggedItem
++-- @field #GameObject item The dragged stack object (in the player inventory backend while dragging).
++-- @field #number count Current dragged count.
++-- @field #number generation Increments per drag; pass it back to `completeDrag` to guard against stale claims.
++-- @field #boolean bound Whether the item is bound (conjured).
++-- @field #boolean backendInPlayerInventory Whether the stack physically sits in the player inventory backend.
++-- @field #table source `{kind=..., object=...}`; kind is one of `"player"`, `"container"`, `"companion"`,
++--   `"barter"`, `"pickpocket"`, `"lua"`. `object` is the original source object when known.
++--   The original source is captured before the non-player pickup backend move.
++
++--- Return the item currently being dragged with the vanilla drag-and-drop, or `nil`.
++-- @function [parent=#ui] getDraggedItem
++-- @return #DraggedItem
++
++--- Start the real engine drag for an item (same cursor widget, sound and
++-- sort-filter hiding as vanilla). Refusals return `{ok=false, reason=...}`
++-- and change nothing. Equipped items, bound items from a non-player source,
++-- and barter/pickpocket sources are refused. A non-player source must be
++-- engine-legitimate (same cell, within activation range, GUI mode open, not
++-- barter; a living actor only while the companion mode is open), otherwise
++-- the refusal reason is `"source-not-legitimate"`.
++-- @function [parent=#ui] startDrag
++-- @param #GameObject item
++-- @param #number count
++-- @param #table options Optional `{source=GameObject}`; omit for the player inventory.
++-- @return #table `{ok, reason?, remaining, generation}`
++
++--- Claim the active drag into a Lua target. All options go in the single
++-- table argument: `{target=GameObject}` or `{claimedByLua=true}`, plus
++-- optional `count` (default: whole drag; partial completion leaves the
++-- remainder dragging with the same generation) and optional `generation`
++-- (must match the active drag). With `target` the engine moves the item
++-- into that container/actor with vanilla bound/capacity checks and the same
++-- legitimacy check as `startDrag` (`"target-not-legitimate"`). With
++-- `claimedByLua` the engine only ends or reduces the drag; the item stays
++-- in the player inventory backend and Lua must transfer it itself; bound
++-- items are never claimed. Barter/pickpocket-source drags are refused.
++-- On refusal the drag remains active.
++-- @function [parent=#ui] completeDrag
++-- @param #table options
++-- @return #table `{ok, reason?, remaining, generation}`
++
++--- End the active drag. By default a backend-moved item is returned to its
++-- original source if possible; if that is impossible it stays in the player
++-- inventory and `returnedToSource` is false. Barter/pickpocket drags are refused.
++-- @function [parent=#ui] cancelDrag
++-- @param #table options Optional `{returnToSource=false}`.
++-- @return #table `{ok, reason?, remaining, returnedToSource, generation}`
++
+ ---
+ -- Widget types
+ -- @field [parent=#ui] #TYPE TYPE

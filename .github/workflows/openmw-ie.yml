@@ -184,10 +184,27 @@ jobs:
             if ($LASTEXITCODE) { throw "test target build failed/missing: $t" }
             if (-not (Test-Path "$build/$t.exe")) { throw "test exe missing: $t.exe" }
           }
-          # Test exes need deps DLLs beside them / on PATH (copy step is later).
+          # Run10: both suites died 0xc0000135 (DLL not found). vcpkg DLLs
+          # were already copied+PATH; the missing set is Qt: test exes link
+          # Qt6 (via components) but deps/Qt/.../bin was never copied or on
+          # PATH. Copy Qt+vcpkg DLLs beside the test exes AND prepend both
+          # bins to PATH; missing Qt bin/Core = loud fail, never masked.
           $bin = "${{ github.workspace }}/deps/vcpkg-x64-windows-${{ env.MSVC }}-${{ env.VCPKG_TAG }}/installed/x64-windows/bin"
+          $qtRoot = "${{ github.workspace }}/deps/Qt/${{ env.QT_VER }}/msvc2019_64"
+          $qtBin = "$qtRoot/bin"
+          if (-not (Test-Path "$qtBin/Qt6Core.dll")) { throw "Qt6Core.dll missing in $qtBin (aqt layout changed?)" }
+          if (-not (Test-Path $bin)) { throw "vcpkg bin missing: $bin" }
           cp $bin/*.dll $build
-          $env:PATH = "$bin;$build;$env:PATH"
+          cp $qtBin/*.dll $build
+          # Qt platform plugin (QApplication in a suite would abort without
+          # it): copy beside exes + point Qt at the full plugin tree.
+          if (Test-Path "$qtRoot/plugins/platforms") { cp -Recurse "$qtRoot/plugins/platforms" $build }
+          $env:QT_PLUGIN_PATH = "$qtRoot/plugins"
+          $env:PATH = "$qtBin;$bin;$build;$env:PATH"
+          Write-Host "test DLLs: qtBin=$qtBin vcpkgBin=$bin buildDlls=$((Get-ChildItem $build -Filter *.dll).Count)"
+          foreach ($t in @("components-tests","openmw-tests")) {
+            Write-Host "dependents $t.exe:"; dumpbin /dependents "$build/$t.exe" | Select-String '\.dll'
+          }
           # Registration comes from enable_testing()+add_test() in the patch;
           # zero or missing suites fail, never masked.
           $listed = ctest --test-dir $build -N
@@ -207,6 +224,13 @@ jobs:
           if (-not (Test-Path $exe)) { throw "openmw.exe missing after build (no masking)" }
           $bin = "${{ github.workspace }}/deps/vcpkg-x64-windows-${{ env.MSVC }}-${{ env.VCPKG_TAG }}/installed/x64-windows/bin"
           cp $bin/*.dll $build
+          # Same Run10 root cause for the shipped exe: openmw links Qt6 via
+          # components, so Qt DLLs (+platform plugin) must ship beside it or
+          # the staged/Jack copy dies 0xc0000135. Missing Qt = loud fail.
+          $qtRoot = "${{ github.workspace }}/deps/Qt/${{ env.QT_VER }}/msvc2019_64"
+          if (-not (Test-Path "$qtRoot/bin/Qt6Core.dll")) { throw "Qt6Core.dll missing in $qtRoot/bin" }
+          cp "$qtRoot/bin/*.dll" $build
+          if (Test-Path "$qtRoot/plugins/platforms") { cp -Recurse "$qtRoot/plugins/platforms" $build }
           $osg = Get-ChildItem $bin -Directory -Filter "osgPlugins-*"
           if (-not $osg) { throw "osgPlugins dir missing in deps bin" }
           foreach ($d in $osg) { cp -Recurse $d.FullName $build }
@@ -229,6 +253,7 @@ jobs:
           # Flat staging: one unzip, no nested build/ci-kit navigation for Jack.
           New-Item -ItemType Directory -Force artifact | Out-Null
           cp $exe artifact/; cp "$build/openmw.pdb" artifact/; cp $build/*.dll artifact/
+          if (Test-Path "$build/platforms") { cp -Recurse "$build/platforms" artifact/ }
           foreach ($d in $osg) { cp -Recurse "$build/$($d.Name)" artifact/ }
           cp ci-kit/INSTALL-PROOF.md artifact/; cp ci-kit/drag-bridge.lua artifact/
           @(

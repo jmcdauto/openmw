@@ -1,7 +1,7 @@
-diff --git aa/CHANGELOG.md bb/CHANGELOG.md
+diff --git a/CHANGELOG.md b/CHANGELOG.md
 index e1c614d..a4177ce 100644
---- aa/CHANGELOG.md
-+++ bb/CHANGELOG.md
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
 @@ -1,6 +1,8 @@
  0.52.0
  ------
@@ -11,23 +11,23 @@ index e1c614d..a4177ce 100644
      Bug #2633: Problems with water and transparent objects
      Bug #2708: Launcher: the position of disabled content files is not saved
      Bug #4749: Refraction in the water shader causes artifacts
-diff --git aa/CMakeLists.txt bb/CMakeLists.txt
-index e7dd12c..3fcc583 100644
---- aa/CMakeLists.txt
-+++ bb/CMakeLists.txt
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index e7dd12c..e81d6e8 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
 @@ -92,7 +92,7 @@ message(STATUS "Configuring OpenMW...")
  set(OPENMW_VERSION_MAJOR 0)
  set(OPENMW_VERSION_MINOR 52)
  set(OPENMW_VERSION_RELEASE 0)
 -set(OPENMW_LUA_API_REVISION 167)
-+set(OPENMW_LUA_API_REVISION 168)
++set(OPENMW_LUA_API_REVISION 169)
  set(OPENMW_POSTPROCESSING_API_REVISION 5)
  
  set(OPENMW_VERSION_COMMITHASH "")
-diff --git aa/apps/openmw/mwbase/windowmanager.hpp bb/apps/openmw/mwbase/windowmanager.hpp
+diff --git a/apps/openmw/mwbase/windowmanager.hpp b/apps/openmw/mwbase/windowmanager.hpp
 index 4c1caea..ca43729 100644
---- aa/apps/openmw/mwbase/windowmanager.hpp
-+++ bb/apps/openmw/mwbase/windowmanager.hpp
+--- a/apps/openmw/mwbase/windowmanager.hpp
++++ b/apps/openmw/mwbase/windowmanager.hpp
 @@ -70,6 +70,7 @@ namespace MWGui
      class CountDialog;
      class ScrollWindow;
@@ -44,10 +44,10 @@ index 4c1caea..ca43729 100644
          virtual MWGui::CountDialog* getCountDialog() = 0;
          virtual MWGui::ConfirmationDialog* getConfirmationDialog() = 0;
          virtual MWGui::TradeWindow* getTradeWindow() = 0;
-diff --git aa/apps/openmw/mwgui/containeritemmodel.hpp bb/apps/openmw/mwgui/containeritemmodel.hpp
+diff --git a/apps/openmw/mwgui/containeritemmodel.hpp b/apps/openmw/mwgui/containeritemmodel.hpp
 index 08ab7e7..dac2d42 100644
---- aa/apps/openmw/mwgui/containeritemmodel.hpp
-+++ bb/apps/openmw/mwgui/containeritemmodel.hpp
+--- a/apps/openmw/mwgui/containeritemmodel.hpp
++++ b/apps/openmw/mwgui/containeritemmodel.hpp
 @@ -35,6 +35,7 @@ namespace MWGui
          void update() override;
  
@@ -56,10 +56,10 @@ index 08ab7e7..dac2d42 100644
  
      protected:
          MWWorld::Ptr addItem(const ItemStack& item, size_t count, bool allowAutoEquip = true) override;
-diff --git aa/apps/openmw/mwgui/draganddrop.cpp bb/apps/openmw/mwgui/draganddrop.cpp
-index 6e41d47..cffd2a6 100644
---- aa/apps/openmw/mwgui/draganddrop.cpp
-+++ bb/apps/openmw/mwgui/draganddrop.cpp
+diff --git a/apps/openmw/mwgui/draganddrop.cpp b/apps/openmw/mwgui/draganddrop.cpp
+index 6e41d47..0e413ee 100644
+--- a/apps/openmw/mwgui/draganddrop.cpp
++++ b/apps/openmw/mwgui/draganddrop.cpp
 @@ -5,18 +5,36 @@
  #include <MyGUI_ControllerManager.h>
  #include <MyGUI_Gui.h>
@@ -201,11 +201,12 @@ index 6e41d47..cffd2a6 100644
      }
  
      void DragAndDrop::onFrame()
-@@ -174,8 +229,14 @@ namespace MWGui
+@@ -174,8 +229,15 @@ namespace MWGui
  
      void DragAndDrop::finish()
      {
-+        logDrag("finish", mGeneration, mDraggedCount, "");
++        if (mIsOnDragAndDrop)
++            logDrag("finish", mGeneration, mDraggedCount, "");
          mIsOnDragAndDrop = false;
 -        mSourceSortModel->clearDragItems();
 +        mOriginalSourceKind = SourceKind::Player;
@@ -217,7 +218,7 @@ index 6e41d47..cffd2a6 100644
          // since mSourceView doesn't get updated in drag()
          MWBase::Environment::get().getWindowManager()->getInventoryWindow()->updateItemView();
  
-@@ -188,4 +249,267 @@ namespace MWGui
+@@ -188,4 +250,285 @@ namespace MWGui
          MWBase::Environment::get().getWindowManager()->setDragDrop(false);
      }
  
@@ -297,6 +298,15 @@ index 6e41d47..cffd2a6 100644
 +            MWBase::WindowManager* windowManager = MWBase::Environment::get().getWindowManager();
 +            if (!windowManager->isGuiMode() || windowManager->containsMode(GM_Barter))
 +                return false;
++            // Mode must match the object class: an unopened container in
++            // activation range is not legitimate merely because the
++            // inventory (Interface) is open (locked/trapped bypass), and a
++            // living actor is only legitimate in companion mode.
++            const bool livingActor = object.getClass().isActor()
++                && !object.getClass().getCreatureStats(object).isDead();
++            if (livingActor ? !windowManager->containsMode(GM_Companion)
++                            : !windowManager->containsMode(GM_Container))
++                return false;
 +            if (object.getCell() != player.getCell())
 +                return false;
 +            const float maxDistance = MWBase::Environment::get().getWorld()->getMaxActivationDistance();
@@ -307,9 +317,6 @@ index 6e41d47..cffd2a6 100644
 +                if (delta.length() > maxDistance)
 +                    return false;
 +            }
-+            if (object.getClass().isActor() && !object.getClass().getCreatureStats(object).isDead()
-+                && !windowManager->containsMode(GM_Companion))
-+                return false;
 +            return true;
 +        }
 +
@@ -330,6 +337,13 @@ index 6e41d47..cffd2a6 100644
 +    {
 +        if (mIsOnDragAndDrop)
 +            return refuse("already-dragging");
++        {
++            MWBase::WindowManager* windowManager = MWBase::Environment::get().getWindowManager();
++            if (windowManager->containsMode(GM_Barter)
++                || !(windowManager->containsMode(GM_Inventory) || windowManager->containsMode(GM_Container)
++                    || windowManager->containsMode(GM_Companion)))
++                return refuse("source-not-legitimate");
++        }
 +        if (item.isEmpty() || count == 0)
 +            return refuse("bad-count");
 +
@@ -364,7 +378,11 @@ index 6e41d47..cffd2a6 100644
 +            return refuse("bound");
 +        if (!model->allowedToUseItems())
 +            return refuse("source-not-legitimate");
-+        if (!model->onTakeItem(item, static_cast<int>(count)))
++        // Vanilla companion drag does not call onTakeItem (no crime hook);
++        // container/loot drag does. Mirror that exactly.
++        const bool livingActorSource = !fromPlayer && source.getClass().isActor()
++            && !source.getClass().getCreatureStats(source).isDead();
++        if (!fromPlayer && !livingActorSource && !model->onTakeItem(item, static_cast<int>(count)))
 +            return refuse("take-refused");
 +
 +        mStartedByLua = true;
@@ -390,7 +408,8 @@ index 6e41d47..cffd2a6 100644
 +            return refuse("no-drag");
 +        if (generation != 0 && generation != mGeneration)
 +            return refuse("stale-generation");
-+        if (mOriginalSourceKind == SourceKind::Barter || mOriginalSourceKind == SourceKind::Pickpocket)
++        if (mOriginalSourceKind == SourceKind::Barter || mOriginalSourceKind == SourceKind::Pickpocket
++            || MWBase::Environment::get().getWindowManager()->containsMode(GM_Barter))
 +            return refuse("trade-source");
 +        if (count == 0)
 +            count = mDraggedCount;
@@ -485,10 +504,10 @@ index 6e41d47..cffd2a6 100644
 +    }
 +
  }
-diff --git aa/apps/openmw/mwgui/draganddrop.hpp bb/apps/openmw/mwgui/draganddrop.hpp
+diff --git a/apps/openmw/mwgui/draganddrop.hpp b/apps/openmw/mwgui/draganddrop.hpp
 index 5879d1f..d0b4689 100644
---- aa/apps/openmw/mwgui/draganddrop.hpp
-+++ bb/apps/openmw/mwgui/draganddrop.hpp
+--- a/apps/openmw/mwgui/draganddrop.hpp
++++ b/apps/openmw/mwgui/draganddrop.hpp
 @@ -5,6 +5,8 @@
  #include "itemwidget.hpp"
  
@@ -579,10 +598,10 @@ index 5879d1f..d0b4689 100644
      };
  
  }
-diff --git aa/apps/openmw/mwgui/inventoryitemmodel.hpp bb/apps/openmw/mwgui/inventoryitemmodel.hpp
+diff --git a/apps/openmw/mwgui/inventoryitemmodel.hpp b/apps/openmw/mwgui/inventoryitemmodel.hpp
 index 636d3be..7eac7e8 100644
---- aa/apps/openmw/mwgui/inventoryitemmodel.hpp
-+++ bb/apps/openmw/mwgui/inventoryitemmodel.hpp
+--- a/apps/openmw/mwgui/inventoryitemmodel.hpp
++++ b/apps/openmw/mwgui/inventoryitemmodel.hpp
 @@ -24,6 +24,7 @@ namespace MWGui
          void update() override;
  
@@ -591,10 +610,86 @@ index 636d3be..7eac7e8 100644
  
      protected:
          MWWorld::Ptr addItem(const ItemStack& item, size_t count, bool allowAutoEquip = true) override;
-diff --git aa/apps/openmw/mwgui/itemmodel.hpp bb/apps/openmw/mwgui/itemmodel.hpp
+diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventorywindow.cpp
+index 5553d63..6c81769 100644
+--- a/apps/openmw/mwgui/inventorywindow.cpp
++++ b/apps/openmw/mwgui/inventorywindow.cpp
+@@ -954,6 +954,45 @@ namespace MWGui
+         mPreview->rebuild();
+     }
+ 
++    void InventoryWindow::refreshPreviewForLua(int width, int height)
++    {
++        mPreview->updatePtr(MWMechanics::getPlayer());
++        if (width > 0 && height > 0)
++        {
++            const float scale = Settings::gui().mScalingFactor;
++            mPreview->setViewport(std::min(mPreview->getTextureWidth(), static_cast<int>(width * scale)),
++                std::min(mPreview->getTextureHeight(), static_cast<int>(height * scale)));
++        }
++        mPreview->rebuild();
++        mPreview->update();
++    }
++
++    MWWorld::Ptr InventoryWindow::pickAvatarItemNormalized(float nx, float ny)
++    {
++        const MyGUI::IntSize size = mAvatarImage->getSize();
++        return getAvatarSelectedItem(static_cast<int>(nx * size.width), static_cast<int>(ny * size.height));
++    }
++
++    void InventoryWindow::activateAvatarNormalized(float nx, float ny)
++    {
++        if (mDragAndDrop->mIsOnDragAndDrop)
++        {
++            onAvatarClicked(nullptr); // exact vanilla equip/use of dragged item
++            return;
++        }
++        MWWorld::Ptr itemSelected = pickAvatarItemNormalized(nx, ny);
++        if (itemSelected.isEmpty())
++            return;
++        for (size_t i = 0; i < mTradeModel->getItemCount(); ++i)
++        {
++            if (mTradeModel->getItem(static_cast<ItemModel::ModelIndex>(i)).mBase == itemSelected)
++            {
++                onItemSelectedFromSourceModel(static_cast<int>(i)); // exact vanilla unequip pick-up
++                return;
++            }
++        }
++    }
++
+     void InventoryWindow::onInventoryUpdate(const MWWorld::Ptr& ptr)
+     {
+         if (ptr == mPtr)
+diff --git a/apps/openmw/mwgui/inventorywindow.hpp b/apps/openmw/mwgui/inventorywindow.hpp
+index c4c9ce2..1b67408 100644
+--- a/apps/openmw/mwgui/inventorywindow.hpp
++++ b/apps/openmw/mwgui/inventorywindow.hpp
+@@ -52,6 +52,12 @@ namespace MWGui
+ 
+         void rebuildAvatar();
+ 
++        // Lua character-preview (paperdoll) access: exact vanilla preview.
++        std::shared_ptr<MyGUI::ITexture> getPreviewTexture() { return mPreviewTexture; }
++        void refreshPreviewForLua(int width, int height);
++        MWWorld::Ptr pickAvatarItemNormalized(float nx, float ny);
++        void activateAvatarNormalized(float nx, float ny);
++
+         SortFilterItemModel* getSortFilterModel();
+         TradeItemModel* getTradeModel();
+         ItemModel* getModel();
+@@ -113,7 +119,7 @@ namespace MWGui
+         int mLastXSize;
+         int mLastYSize;
+ 
+-        std::unique_ptr<MyGUI::ITexture> mPreviewTexture;
++        std::shared_ptr<MyGUI::ITexture> mPreviewTexture;
+         std::unique_ptr<MWRender::InventoryPreview> mPreview;
+ 
+         bool mTrading;
+diff --git a/apps/openmw/mwgui/itemmodel.hpp b/apps/openmw/mwgui/itemmodel.hpp
 index dd094e8..34ab59e 100644
---- aa/apps/openmw/mwgui/itemmodel.hpp
-+++ bb/apps/openmw/mwgui/itemmodel.hpp
+--- a/apps/openmw/mwgui/itemmodel.hpp
++++ b/apps/openmw/mwgui/itemmodel.hpp
 @@ -74,6 +74,9 @@ namespace MWGui
  
          virtual bool usesContainer(const MWWorld::Ptr& container) = 0;
@@ -605,10 +700,10 @@ index dd094e8..34ab59e 100644
      protected:
          virtual MWWorld::Ptr addItem(const ItemStack& item, size_t count, bool allowAutoEquip = true) = 0;
          virtual MWWorld::Ptr copyItem(const ItemStack& item, size_t count, bool allowAutoEquip = true) = 0;
-diff --git aa/apps/openmw/mwgui/pickpocketitemmodel.hpp bb/apps/openmw/mwgui/pickpocketitemmodel.hpp
+diff --git a/apps/openmw/mwgui/pickpocketitemmodel.hpp b/apps/openmw/mwgui/pickpocketitemmodel.hpp
 index f1d84f2..e25a4c8 100644
---- aa/apps/openmw/mwgui/pickpocketitemmodel.hpp
-+++ bb/apps/openmw/mwgui/pickpocketitemmodel.hpp
+--- a/apps/openmw/mwgui/pickpocketitemmodel.hpp
++++ b/apps/openmw/mwgui/pickpocketitemmodel.hpp
 @@ -20,6 +20,7 @@ namespace MWGui
          void onClose() override;
          bool onDropItem(const MWWorld::Ptr& item, int count) override;
@@ -617,10 +712,10 @@ index f1d84f2..e25a4c8 100644
  
      protected:
          MWWorld::Ptr mActor;
-diff --git aa/apps/openmw/mwgui/tradeitemmodel.hpp bb/apps/openmw/mwgui/tradeitemmodel.hpp
+diff --git a/apps/openmw/mwgui/tradeitemmodel.hpp b/apps/openmw/mwgui/tradeitemmodel.hpp
 index 856f335..3810bf9 100644
---- aa/apps/openmw/mwgui/tradeitemmodel.hpp
-+++ bb/apps/openmw/mwgui/tradeitemmodel.hpp
+--- a/apps/openmw/mwgui/tradeitemmodel.hpp
++++ b/apps/openmw/mwgui/tradeitemmodel.hpp
 @@ -21,6 +21,7 @@ namespace MWGui
          size_t getItemCount() override;
  
@@ -629,10 +724,10 @@ index 856f335..3810bf9 100644
  
          void borrowItemFromUs(ModelIndex itemIndex, size_t count);
  
-diff --git aa/apps/openmw/mwgui/windowmanagerimp.cpp bb/apps/openmw/mwgui/windowmanagerimp.cpp
+diff --git a/apps/openmw/mwgui/windowmanagerimp.cpp b/apps/openmw/mwgui/windowmanagerimp.cpp
 index 2c27ece..c34d249 100644
---- aa/apps/openmw/mwgui/windowmanagerimp.cpp
-+++ bb/apps/openmw/mwgui/windowmanagerimp.cpp
+--- a/apps/openmw/mwgui/windowmanagerimp.cpp
++++ b/apps/openmw/mwgui/windowmanagerimp.cpp
 @@ -1671,6 +1671,11 @@ namespace MWGui
      {
          return mInventoryWindow;
@@ -645,10 +740,10 @@ index 2c27ece..c34d249 100644
      MWGui::CountDialog* WindowManager::getCountDialog()
      {
          return mCountDialog;
-diff --git aa/apps/openmw/mwgui/windowmanagerimp.hpp bb/apps/openmw/mwgui/windowmanagerimp.hpp
+diff --git a/apps/openmw/mwgui/windowmanagerimp.hpp b/apps/openmw/mwgui/windowmanagerimp.hpp
 index 10b9400..047fdd4 100644
---- aa/apps/openmw/mwgui/windowmanagerimp.hpp
-+++ bb/apps/openmw/mwgui/windowmanagerimp.hpp
+--- a/apps/openmw/mwgui/windowmanagerimp.hpp
++++ b/apps/openmw/mwgui/windowmanagerimp.hpp
 @@ -184,6 +184,7 @@ namespace MWGui
  
          /// \todo investigate, if we really need to expose every single lousy UI element to the outside world
@@ -657,21 +752,22 @@ index 10b9400..047fdd4 100644
          MWGui::CountDialog* getCountDialog() override;
          MWGui::ConfirmationDialog* getConfirmationDialog() override;
          MWGui::TradeWindow* getTradeWindow() override;
-diff --git aa/apps/openmw/mwlua/uibindings.cpp bb/apps/openmw/mwlua/uibindings.cpp
-index ca23f4c..7a1bfac 100644
---- aa/apps/openmw/mwlua/uibindings.cpp
-+++ bb/apps/openmw/mwlua/uibindings.cpp
-@@ -30,6 +30,9 @@
+diff --git a/apps/openmw/mwlua/uibindings.cpp b/apps/openmw/mwlua/uibindings.cpp
+index ca23f4c..d2bd688 100644
+--- a/apps/openmw/mwlua/uibindings.cpp
++++ b/apps/openmw/mwlua/uibindings.cpp
+@@ -30,6 +30,10 @@
  #include "../mwbase/statemanager.hpp"
  #include "../mwbase/windowmanager.hpp"
  
 +#include "../mwgui/draganddrop.hpp"
++#include "../mwgui/inventorywindow.hpp"
 +#include "object.hpp"
 +
  #include <format>
  
  namespace sol
-@@ -407,6 +410,132 @@ namespace MWLua
+@@ -407,6 +411,158 @@ namespace MWLua
                  static_cast<float>(Settings::video().mResolutionX), static_cast<float>(Settings::video().mResolutionY));
          };
  
@@ -801,14 +897,86 @@ index ca23f4c..7a1bfac 100644
 +            return dragResultTable(thisState, result, drag->mGeneration);
 +        };
 +
++        // Exact vanilla character preview (paperdoll) for Lua UI, player only.
++        // Upstream-shaped: generic preview resource + pick/activate, no IE specifics.
++        api["getCharacterPreview"] = [windowManager, playerContext,
++                                         luaManager = context.mLuaManager](sol::this_state thisState) -> sol::object {
++            if (!playerContext)
++                return sol::nil;
++            MWGui::InventoryWindow* inv = windowManager->getInventoryWindow();
++            if (!inv || !inv->getPreviewTexture())
++                return sol::nil;
++            LuaUi::TextureData data;
++            data.mPath = VFS::Path::Normalized("character-preview");
++            data.mGuiTexture = inv->getPreviewTexture();
++            sol::table res(thisState, sol::create);
++            res["resource"] = luaManager->uiResourceManager()->registerTexture(std::move(data));
++            res["aspect"] = 0.5; // fixed vanilla avatar aspect (width/height)
++            res["refresh"] = [inv](int width, int height) { inv->refreshPreviewForLua(width, height); };
++            res["pick"] = [inv](sol::this_state pickState, float nx, float ny) -> sol::object {
++                MWWorld::Ptr item = inv->pickAvatarItemNormalized(nx, ny);
++                if (item.isEmpty())
++                    return sol::nil;
++                return sol::make_object(pickState, LObject(item));
++            };
++            res["activate"] = [inv](float nx, float ny) { inv->activateAvatarNormalized(nx, ny); };
++            return res;
++        };
++
          api["_getAllUiModes"] = [](sol::this_state thisState) {
              sol::table res(thisState, sol::create);
              for (const auto& [_, name] : modeToName)
-diff --git aa/files/lua_api/openmw/ui.lua bb/files/lua_api/openmw/ui.lua
-index b603817..5d05591 100644
---- aa/files/lua_api/openmw/ui.lua
-+++ bb/files/lua_api/openmw/ui.lua
-@@ -46,6 +46,58 @@
+diff --git a/components/lua_ui/image.cpp b/components/lua_ui/image.cpp
+index c55194b..d5e5b7f 100644
+--- a/components/lua_ui/image.cpp
++++ b/components/lua_ui/image.cpp
+@@ -44,8 +44,18 @@ namespace LuaUi
+         deleteAllItems();
+         TextureResource* resource = propertyValue<TextureResource*>("resource", nullptr);
+         MyGUI::IntCoord atlasCoord;
+-        if (resource)
++        if (resource && resource->mGuiTexture)
+         {
++            // Exact engine RTT (character preview): same texture vanilla uses.
++            setRenderItemTexture(resource->mGuiTexture.get());
++            if (getSubWidgetMain())
++                getSubWidgetMain()->_setUVSet(MyGUI::FloatRect(0.f, 1.f, 1.f, 0.f));
++            atlasCoord = MyGUI::IntCoord(0, 0, static_cast<int>(resource->mGuiTexture->getWidth()),
++                static_cast<int>(resource->mGuiTexture->getHeight()));
++        }
++        else if (resource)
++        {
++            setRenderItemTexture(nullptr);
+             atlasCoord
+                 = MyGUI::IntCoord(static_cast<int>(resource->mOffset.x()), static_cast<int>(resource->mOffset.y()),
+                     static_cast<int>(resource->mSize.x()), static_cast<int>(resource->mSize.y()));
+diff --git a/components/lua_ui/resources.hpp b/components/lua_ui/resources.hpp
+index 54a6d39..4c78e44 100644
+--- a/components/lua_ui/resources.hpp
++++ b/components/lua_ui/resources.hpp
+@@ -10,6 +10,8 @@
+ 
+ #include <osg/Vec2f>
+ 
++#include <MyGUI_ITexture.h>
++
+ #include <components/misc/strings/algorithm.hpp>
+ #include <components/vfs/pathutil.hpp>
+ 
+@@ -25,6 +27,8 @@ namespace LuaUi
+         VFS::Path::Normalized mPath;
+         osg::Vec2f mOffset;
+         osg::Vec2f mSize;
++        // Render-to-texture (e.g. character preview); when set, mPath is unused.
++        std::shared_ptr<MyGUI::ITexture> mGuiTexture;
+     };
+ 
+     // will have more/different data when automated atlasing is supported
+diff --git a/files/lua_api/openmw/ui.lua b/files/lua_api/openmw/ui.lua
+index b603817..7a55a4f 100644
+--- a/files/lua_api/openmw/ui.lua
++++ b/files/lua_api/openmw/ui.lua
+@@ -46,6 +46,67 @@
  -- @function [parent=#ui] getCursor
  -- @return #CursorResource cursor
  
@@ -824,6 +992,15 @@ index b603817..5d05591 100644
 +-- @field #table source `{kind=..., object=...}`; kind is one of `"player"`, `"container"`, `"companion"`,
 +--   `"barter"`, `"pickpocket"`, `"lua"`. `object` is the original source object when known.
 +--   The original source is captured before the non-player pickup backend move.
++
++--- Exact vanilla character preview (paperdoll), player context only, or nil.
++-- Returns `{resource, aspect=0.5, refresh(w,h), pick(nx,ny), activate(nx,ny)}`.
++-- `resource` is usable as a TYPE.Image resource (engine RTT, same texture as
++-- the vanilla inventory avatar). `pick` returns the equipped item at the
++-- normalized position or nil. `activate` performs exact vanilla avatar
++-- behaviour: equip/use the dragged item, else pick up the equipped item there.
++-- @function [parent=#ui] getCharacterPreview
++-- @return #table
 +
 +--- Return the item currently being dragged with the vanilla drag-and-drop, or `nil`.
 +-- @function [parent=#ui] getDraggedItem

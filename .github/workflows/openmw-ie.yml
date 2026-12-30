@@ -16,7 +16,7 @@ permissions:
   contents: read
 env:
   OPENMW_REV: f5641620fc052991563a42dc4b79923d0ebf1097
-  PATCH_SHA256: e007460e4f92a75bdc9f3c5a5b73e7d43dfad018b3c7c61b89dbdd18f8cff92a
+  PATCH_SHA256: a44757077dea6a4fd24f0d68d274d664aa85993804e688c11d555ebbaca43d14
   BRIDGE_SHA256: 9525e51779eb74b2fd03bcdc920f4b890a1db2ca70d4cd444bbd57c28f073839
   MSVC: "2022"
   AQT_VER: v3.1.15
@@ -179,7 +179,7 @@ jobs:
           $build = "${{ github.workspace }}/build"
           # Exact upstream test targets (fuzzy 'test' matching also built
           # niftest, which is not a test suite). Missing target = fail.
-          foreach ($t in @("components_tests","openmw_tests")) {
+          foreach ($t in @("components-tests","openmw-tests")) {
             cmake --build $build --target $t
             if ($LASTEXITCODE) { throw "test target build failed/missing: $t" }
             if (-not (Test-Path "$build/$t.exe")) { throw "test exe missing: $t.exe" }
@@ -194,7 +194,7 @@ jobs:
           Write-Host ($listed -join "`n")
           $joined = $listed -join "`n"
           if ($joined -match 'Total Tests: 0') { throw "ctest registered zero tests" }
-          foreach ($t in @("components_tests","openmw_tests")) {
+          foreach ($t in @("components-tests","openmw-tests")) {
             if ($joined -notmatch [regex]::Escape($t)) { throw "ctest missing registered test: $t" }
           }
           ctest --test-dir $build --output-on-failure

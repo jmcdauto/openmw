@@ -1,29 +1,71 @@
 diff --git a/CHANGELOG.md b/CHANGELOG.md
-index e1c614d..274f0f6 100644
+index e1c614d..92718b2 100644
 --- a/CHANGELOG.md
 +++ b/CHANGELOG.md
 @@ -1,6 +1,8 @@
  0.52.0
  ------
  
-+    Feature: Lua UI drag bridge (getDraggedItem/startDrag/completeDrag/cancelDrag, mandatory generation, opened-object legitimacy) and character preview (getCharacterPreview/activateCharacterPreview); downstream API revision 169 (feature-detect, do not assume upstream numbering)
++    Feature: Lua UI drag bridge (getDraggedItem/startDrag/completeDrag/cancelDrag, mandatory generation, opened-object legitimacy) and character preview (getCharacterPreview/activateCharacterPreview); downstream API revision 170 (feature-detect, do not assume upstream numbering); vanilla-inventory capture (setVanillaInventoryCapture/pollVanillaInventoryClick: barter sell + container/companion Alt-transfer clicks queue for Lua, no engine borrow/drop) and book/scroll fit-to-screen (Take/Close on-screen)
 +
      Bug #2633: Problems with water and transparent objects
      Bug #2708: Launcher: the position of disabled content files is not saved
      Bug #4749: Refraction in the water shader causes artifacts
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index e7dd12c..43a2e02 100644
+index e7dd12c..8218cca 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -92,7 +92,7 @@ message(STATUS "Configuring OpenMW...")
+@@ -57,6 +57,13 @@ option(BUILD_OPENCS_TESTS       "Build OpenMW Construction Set tests" OFF)
+ option(BUILD_OPENMW_TESTS       "Build OpenMW tests" OFF)
+ option(PRECOMPILE_HEADERS_WITH_MSVC "Precompile most common used headers with MSVC (alternative to ccache)" ON)
+ 
++# Downstream CI: upstream never calls enable_testing(), so ctest found
++# zero tests even with BUILD_*_TESTS=ON. Enable before any test
++# subdirectory is added; registration below, after each test target.
++if (BUILD_COMPONENTS_TESTS OR BUILD_OPENCS_TESTS OR BUILD_OPENMW_TESTS)
++    enable_testing()
++endif()
++
+ set(OpenGL_GL_PREFERENCE LEGACY)  # Use LEGACY as we use GL2; GLNVD is for GL3 and up.
+ 
+ if (BUILD_LAUNCHER OR BUILD_OPENCS OR BUILD_WIZARD OR BUILD_OPENCS_TESTS)
+@@ -92,7 +99,7 @@ message(STATUS "Configuring OpenMW...")
  set(OPENMW_VERSION_MAJOR 0)
  set(OPENMW_VERSION_MINOR 52)
  set(OPENMW_VERSION_RELEASE 0)
 -set(OPENMW_LUA_API_REVISION 167)
-+set(OPENMW_LUA_API_REVISION 169) # downstream: 168 drag bridge, 169 character preview
++set(OPENMW_LUA_API_REVISION 170) # downstream: 168 drag bridge, 169 character preview, 170 vanilla-inventory capture + book/scroll fit
  set(OPENMW_POSTPROCESSING_API_REVISION 5)
  
  set(OPENMW_VERSION_COMMITHASH "")
+@@ -786,6 +793,13 @@ endif()
+ if (BUILD_COMPONENTS_TESTS)
+     add_subdirectory(apps/components_tests)
+ endif()
++if (BUILD_COMPONENTS_TESTS)
++    if (NOT TARGET components-tests)
++        message(FATAL_ERROR "BUILD_COMPONENTS_TESTS=ON but target components-tests missing; refusing zero-test ctest")
++    endif()
++    add_test(NAME components-tests COMMAND components-tests
++             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
++endif()
+ 
+ if (BUILD_BENCHMARKS)
+     add_subdirectory(apps/benchmarks)
+@@ -806,6 +820,13 @@ endif()
+ if (BUILD_OPENMW_TESTS)
+     add_subdirectory(apps/openmw_tests)
+ endif()
++if (BUILD_OPENMW_TESTS)
++    if (NOT TARGET openmw-tests)
++        message(FATAL_ERROR "BUILD_OPENMW_TESTS=ON but target openmw-tests missing; refusing zero-test ctest")
++    endif()
++    add_test(NAME openmw-tests COMMAND openmw-tests
++             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
++endif()
+ 
+ if (WIN32)
+     if (MSVC)
 diff --git a/apps/openmw/mwbase/windowmanager.hpp b/apps/openmw/mwbase/windowmanager.hpp
 index 4c1caea..59849b3 100644
 --- a/apps/openmw/mwbase/windowmanager.hpp
@@ -56,7 +98,7 @@ index 4c1caea..59849b3 100644
          virtual MWGui::ConfirmationDialog* getConfirmationDialog() = 0;
          virtual MWGui::TradeWindow* getTradeWindow() = 0;
 diff --git a/apps/openmw/mwgui/companionitemmodel.cpp b/apps/openmw/mwgui/companionitemmodel.cpp
-index c438dbb..f3269f9 100644
+index c438dbb..1130b88 100644
 --- a/apps/openmw/mwgui/companionitemmodel.cpp
 +++ b/apps/openmw/mwgui/companionitemmodel.cpp
 @@ -2,19 +2,30 @@
@@ -86,7 +128,7 @@ index c438dbb..f3269f9 100644
 +            actor.getRefData().getLocals().setVarByInt(script, "minimumprofit", static_cast<int>(clamped));
          }
      }
-+    std::int64_t itemValue(const ItemStack& item, size_t count)
++    std::int64_t itemValue(const MWGui::ItemStack& item, size_t count)
 +    {
 +        return static_cast<std::int64_t>(item.mBase.getClass().getValue(item.mBase))
 +            * static_cast<std::int64_t>(count);
@@ -288,10 +330,20 @@ index 08ab7e7..41b95c0 100644
      protected:
          MWWorld::Ptr addItem(const ItemStack& item, size_t count, bool allowAutoEquip = true) override;
 diff --git a/apps/openmw/mwgui/draganddrop.cpp b/apps/openmw/mwgui/draganddrop.cpp
-index 6e41d47..37501d2 100644
+index 6e41d47..42f65ac 100644
 --- a/apps/openmw/mwgui/draganddrop.cpp
 +++ b/apps/openmw/mwgui/draganddrop.cpp
-@@ -10,6 +10,14 @@
+@@ -1,6 +1,9 @@
+ #include "draganddrop.hpp"
+ 
+ #include <algorithm>
++#include <chrono>
++#include <cstdint>
++#include <random>
+ 
+ #include <MyGUI_ControllerManager.h>
+ #include <MyGUI_Gui.h>
+@@ -10,6 +13,14 @@
  
  #include "../mwworld/class.hpp"
  
@@ -306,7 +358,7 @@ index 6e41d47..37501d2 100644
  #include "controllers.hpp"
  #include "inventorywindow.hpp"
  #include "itemview.hpp"
-@@ -28,25 +36,61 @@ namespace MWGui
+@@ -28,25 +39,61 @@ namespace MWGui
      {
      }
  
@@ -375,7 +427,7 @@ index 6e41d47..37501d2 100644
              ItemModel::ModelIndex newIndex = -1;
              for (size_t i = 0; i < playerModel->getItemCount(); ++i)
              {
-@@ -56,12 +100,20 @@ namespace MWGui
+@@ -56,12 +103,20 @@ namespace MWGui
                      break;
                  }
              }
@@ -399,7 +451,7 @@ index 6e41d47..37501d2 100644
          }
  
          if (playSound)
-@@ -92,43 +144,51 @@ namespace MWGui
+@@ -92,43 +147,51 @@ namespace MWGui
          MWBase::Environment::get().getWindowManager()->setDragDrop(true);
  
          mIsOnDragAndDrop = true;
@@ -469,7 +521,7 @@ index 6e41d47..37501d2 100644
      }
  
      void DragAndDrop::update()
-@@ -161,21 +221,67 @@ namespace MWGui
+@@ -161,21 +224,86 @@ namespace MWGui
              return;
          }
  
@@ -523,9 +575,28 @@ index 6e41d47..37501d2 100644
 +
 +    void DragAndDrop::bumpGeneration()
 +    {
-+        ++mGeneration;
-+        if (mGeneration == 0)
-+            ++mGeneration;
++        // Unguessable capability, not a counter: a sequential generation is
++        // predictable from any observed vanilla drag, letting another mod
++        // cancel/complete a Lua-started drag it never started. Randomised
++        // per bump, masked to exactly-representable Lua double range (<2^53),
++        // never 0 and never equal to the previous generation.
++        static std::uint64_t state = [] {
++            std::random_device rd;
++            const auto now = static_cast<std::uint64_t>(
++                std::chrono::steady_clock::now().time_since_epoch().count());
++            return (static_cast<std::uint64_t>(rd()) << 32) ^ rd() ^ now ^ 0x9e3779b97f4a7c15ULL;
++        }();
++        std::uint64_t next = 0;
++        do
++        {
++            // splitmix64
++            state += 0x9e3779b97f4a7c15ULL;
++            std::uint64_t z = state;
++            z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
++            z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
++            next = (z ^ (z >> 31)) & 0x1fffffffffffffULL; // < 2^53
++        } while (next == 0 || next == mGeneration);
++        mGeneration = next;
      }
  
      void DragAndDrop::finish()
@@ -542,7 +613,7 @@ index 6e41d47..37501d2 100644
          // since mSourceView doesn't get updated in drag()
          MWBase::Environment::get().getWindowManager()->getInventoryWindow()->updateItemView();
  
-@@ -186,6 +292,438 @@ namespace MWGui
+@@ -186,6 +314,447 @@ namespace MWGui
          }
  
          MWBase::Environment::get().getWindowManager()->setDragDrop(false);
@@ -607,7 +678,16 @@ index 6e41d47..37501d2 100644
 +                    kind = "corpse";
 +                }
 +                else
++                {
++                    // Identity is necessary, not sufficient: the open object
++                    // itself may be locked (relocked while open, script/Lua
++                    // forced the window). Locked chest B open != legitimate.
++                    // Cancel-return bypasses this gate, so returning an item
++                    // to a since-locked source still works via cancelDrag.
++                    if (object.getCellRef().getLockLevel() > 0)
++                        return false;
 +                    kind = "container";
++                }
 +                return true;
 +            }
 +            if (wm()->getMode() == GM_Companion && object == wm()->getOpenCompanionObject()
@@ -982,7 +1062,7 @@ index 6e41d47..37501d2 100644
  
  }
 diff --git a/apps/openmw/mwgui/draganddrop.hpp b/apps/openmw/mwgui/draganddrop.hpp
-index 5879d1f..a2b6d1c 100644
+index 5879d1f..e079633 100644
 --- a/apps/openmw/mwgui/draganddrop.hpp
 +++ b/apps/openmw/mwgui/draganddrop.hpp
 @@ -5,6 +5,11 @@
@@ -1039,7 +1119,6 @@ index 5879d1f..a2b6d1c 100644
 +            MWWorld::Ptr mSourceObject;
 +            std::string mSourceKind;
 +            bool mStartedByLua = false;
-+        std::thread::id mMainThreadId = std::this_thread::get_id(); // GUI/Lua UI is main-thread only
 +            bool mBound = false;
 +        };
 +        LuaDragInfo getLuaDragInfo() const;
@@ -1080,6 +1159,7 @@ index 5879d1f..a2b6d1c 100644
 +        std::string mOriginalSourceKind;
 +        bool mStartedByLua = false;
 +        std::vector<std::unique_ptr<ItemModel>> mOwnedModels;
++        std::thread::id mMainThreadId = std::this_thread::get_id(); // GUI/Lua UI is main-thread only
      };
  
  }
@@ -1096,7 +1176,7 @@ index 636d3be..7eac7e8 100644
      protected:
          MWWorld::Ptr addItem(const ItemStack& item, size_t count, bool allowAutoEquip = true) override;
 diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventorywindow.cpp
-index 5553d63..8143ca8 100644
+index 5553d63..25fd72f 100644
 --- a/apps/openmw/mwgui/inventorywindow.cpp
 +++ b/apps/openmw/mwgui/inventorywindow.cpp
 @@ -1,5 +1,6 @@
@@ -1166,7 +1246,7 @@ index 5553d63..8143ca8 100644
          const ESM::RefId& sound = item.mBase.getClass().getDownSoundId(item.mBase);
  
          MWWorld::Ptr object = item.mBase;
-@@ -416,8 +440,8 @@ namespace MWGui
+@@ -416,12 +440,33 @@ namespace MWGui
      void InventoryWindow::dragItem(MyGUI::Widget* /*sender*/, std::size_t count)
      {
          ensureSelectedItemUnequipped(static_cast<int>(count));
@@ -1177,7 +1257,61 @@ index 5553d63..8143ca8 100644
      }
  
      void InventoryWindow::transferItem(MyGUI::Widget* /*sender*/, std::size_t count)
-@@ -468,8 +492,10 @@ namespace MWGui
+     {
++        // Rev170 capture: Alt-transfer with a container/companion open must
++        // reach that target via Lua, never ItemTransfer (whose only
++        // registered target is this window when IE replaces the other
++        // pane, so apply() drops to the world). Intercept before unequip
++        // so the queued Ptr/count are the clicked stack exactly.
++        if (mLuaCapture && (mGuiMode == GM_Container || mGuiMode == GM_Companion))
++        {
++            const ItemStack& item = mTradeModel->getItem(mSelectedItem);
++            if (!item.mBase.isEmpty() && count > 0)
++            {
++                LuaInventoryClick click;
++                click.mOk = true;
++                click.mAction = "transfer";
++                click.mItem = item.mBase;
++                click.mCount = count;
++                click.mEquipped = item.mType == ItemStack::Type_Equipped;
++                click.mGeneration = ++mLuaClickGeneration;
++                mLuaClickQueue.push_back(click);
++            }
++            return;
++        }
+         ensureSelectedItemUnequipped(static_cast<int>(count));
+         mItemTransfer->apply(mTradeModel->getItem(mSelectedItem), count, *mItemView);
+         notifyContentChanged();
+@@ -429,6 +474,28 @@ namespace MWGui
+ 
+     void InventoryWindow::sellItem(MyGUI::Widget* /*sender*/, std::size_t count)
+     {
++        // Rev170 capture: vanilla barter sell click queues for Lua; no
++        // borrowItemFromUs, so no engine borrowed state exists to split
++        // the offer. Bound/canSell checks already ran in
++        // onItemSelectedFromSourceModel; count dialog/Ctrl/Shift already
++        // resolved into count. Intercept before unequip (Ptr identity).
++        if (mLuaCapture && mTrading)
++        {
++            const ItemStack& item = mTradeModel->getItem(mSelectedItem);
++            if (!item.mBase.isEmpty() && count > 0
++                && item.mType != ItemStack::Type_Barter)
++            {
++                LuaInventoryClick click;
++                click.mOk = true;
++                click.mAction = "sell";
++                click.mItem = item.mBase;
++                click.mCount = count;
++                click.mEquipped = item.mType == ItemStack::Type_Equipped;
++                click.mGeneration = ++mLuaClickGeneration;
++                mLuaClickQueue.push_back(click);
++            }
++            return;
++        }
+         ensureSelectedItemUnequipped(static_cast<int>(count));
+         const ItemStack& item = mTradeModel->getItem(mSelectedItem);
+         const ESM::RefId& sound = item.mBase.getClass().getUpSoundId(item.mBase);
+@@ -468,8 +535,10 @@ namespace MWGui
      {
          const ItemStack& item = mTradeModel->getItem(mSelectedItem);
          ensureSelectedItemUnequipped(static_cast<int>(count));
@@ -1190,7 +1324,7 @@ index 5553d63..8143ca8 100644
          notifyContentChanged();
  
          const bool wasEquipped = item.mType == ItemStack::Type_Equipped;
-@@ -702,20 +728,102 @@ namespace MWGui
+@@ -702,20 +771,102 @@ namespace MWGui
          // else: will be updated in open()
      }
  
@@ -1232,10 +1366,13 @@ index 5553d63..8143ca8 100644
 +            const bool isBroken = ptr.getClass().hasItemHealth(ptr) && ptr.getCellRef().getCharge() == 0;
 +            const auto [canEquipResult, canEquipMsg] = ptr.getClass().canBeEquipped(ptr, mPtr);
 +            if (isBroken && isWeaponOrArmor)
-+            {
+             {
+-                // Move item to the player's inventory
+-                ptr = mDragAndDrop->mSourceModel->moveItem(
+-                    mDragAndDrop->mItem, mDragAndDrop->mDraggedCount, mTradeModel);
 +                MWBase::Environment::get().getWindowManager()->messageBox(canEquipMsg);
 +                return false;
-+            }
+             }
 +            if (type == ESM::Ingredient::sRecordId)
 +            {
 +                std::unique_ptr<MWWorld::Action> action = ptr.getClass().use(ptr, false);
@@ -1270,14 +1407,11 @@ index 5553d63..8143ca8 100644
 +            if (mDragAndDrop->mIsOnDragAndDrop && mDragAndDrop->mDraggedCount < countBefore)
 +                return true; // already decremented exactly once by use path
 +            if (physicalAfter < physicalBefore)
-             {
--                // Move item to the player's inventory
--                ptr = mDragAndDrop->mSourceModel->moveItem(
--                    mDragAndDrop->mItem, mDragAndDrop->mDraggedCount, mTradeModel);
++            {
 +                if (mDragAndDrop->mIsOnDragAndDrop)
 +                    mDragAndDrop->onItemConsumed();
 +                return true;
-             }
++            }
 +            return false; // failed/vetoed consumable: no phantom decrement
 +        }
 +        const bool equippedAfter
@@ -1302,7 +1436,30 @@ index 5553d63..8143ca8 100644
          }
          else
          {
-@@ -798,6 +906,8 @@ namespace MWGui
+@@ -793,11 +944,31 @@ namespace MWGui
+     void InventoryWindow::setTrading(bool trading)
+     {
+         mTrading = trading;
++        if (!trading)
++            mLuaClickQueue.clear(); // no stale sell clicks across barter exit
++    }
++
++    void InventoryWindow::setLuaInventoryCapture(bool enabled)
++    {
++        mLuaCapture = enabled;
++        if (!enabled)
++            mLuaClickQueue.clear();
++    }
++
++    InventoryWindow::LuaInventoryClick InventoryWindow::pollLuaInventoryClick()
++    {
++        if (mLuaClickQueue.empty())
++            return LuaInventoryClick{};
++        LuaInventoryClick click = mLuaClickQueue.front();
++        mLuaClickQueue.erase(mLuaClickQueue.begin());
++        return click;
+     }
+ 
      void InventoryWindow::dirtyPreview()
      {
          mPreview->update();
@@ -1311,7 +1468,7 @@ index 5553d63..8143ca8 100644
  
          updateArmorRating();
      }
-@@ -873,7 +983,7 @@ namespace MWGui
+@@ -873,7 +1044,7 @@ namespace MWGui
              throw std::runtime_error("Added item not found");
  
          if (mDragAndDrop->mIsOnDragAndDrop)
@@ -1320,7 +1477,7 @@ index 5553d63..8143ca8 100644
  
          if (MyGUI::InputManager::getInstance().isAltPressed())
          {
-@@ -883,7 +993,7 @@ namespace MWGui
+@@ -883,7 +1054,7 @@ namespace MWGui
          }
          else
          {
@@ -1329,7 +1486,7 @@ index 5553d63..8143ca8 100644
          }
  
          MWBase::Environment::get().getWindowManager()->updateSpellWindow();
-@@ -952,6 +1062,8 @@ namespace MWGui
+@@ -952,6 +1123,8 @@ namespace MWGui
      void InventoryWindow::rebuildAvatar()
      {
          mPreview->rebuild();
@@ -1338,7 +1495,7 @@ index 5553d63..8143ca8 100644
      }
  
      void InventoryWindow::onInventoryUpdate(const MWWorld::Ptr& ptr)
-@@ -1126,4 +1238,105 @@ namespace MWGui
+@@ -1126,4 +1299,108 @@ namespace MWGui
          mItemView->setActiveControllerWindow(active);
          WindowBase::setActiveControllerWindow(active);
      }
@@ -1363,6 +1520,9 @@ index 5553d63..8143ca8 100644
 +            if (!open.isEmpty() && open.getClass().isActor()
 +                && !open.getClass().getCreatureStats(open).isDead())
 +                return false; // pickpocket of a living NPC
++            if (!open.isEmpty() && !open.getClass().isActor()
++                && open.getCellRef().getLockLevel() > 0)
++                return false; // locked open container: doll gate parity with drag
 +        }
 +        return true;
 +    }
@@ -1445,14 +1605,18 @@ index 5553d63..8143ca8 100644
 +
  }
 diff --git a/apps/openmw/mwgui/inventorywindow.hpp b/apps/openmw/mwgui/inventorywindow.hpp
-index c4c9ce2..666e13f 100644
+index c4c9ce2..5f2f4db 100644
 --- a/apps/openmw/mwgui/inventorywindow.hpp
 +++ b/apps/openmw/mwgui/inventorywindow.hpp
-@@ -11,12 +11,18 @@
+@@ -10,13 +10,22 @@
+ 
  #include <osg/Vec2i>
  
++#include <cstdint>
  #include <memory>
++#include <string>
 +#include <thread>
++#include <vector>
  
  namespace MWRender
  {
@@ -1467,7 +1631,30 @@ index c4c9ce2..666e13f 100644
  namespace MWGui
  {
      namespace Widgets
-@@ -49,6 +55,23 @@ namespace MWGui
+@@ -44,11 +53,46 @@ namespace MWGui
+         /// start trading, disables item drag&drop
+         void setTrading(bool trading);
+ 
++        // Lua vanilla-inventory capture (downstream rev170): when enabled,
++        // barter sell clicks and container/companion Alt-transfer clicks in
++        // this vanilla window queue for Lua instead of borrowing items in
++        // the engine trade model / ItemTransfer-to-world. Plain drag,
++        // equip/use and Interface Alt-drop are untouched. Lua then owns
++        // the single offer/transfer exactly once (IE finalize/transferInto).
++        struct LuaInventoryClick
++        {
++            bool mOk = false;
++            std::string mAction; // "sell" | "transfer"
++            MWWorld::Ptr mItem;
++            std::size_t mCount = 0;
++            bool mEquipped = false;
++            std::uint64_t mGeneration = 0;
++        };
++        void setLuaInventoryCapture(bool enabled);
++        LuaInventoryClick pollLuaInventoryClick();
++
+         void onFrame(float dt) override;
+ 
          void pickUpObject(MWWorld::Ptr object);
  
          MWWorld::Ptr getAvatarSelectedItem(int x, int y);
@@ -1491,7 +1678,7 @@ index c4c9ce2..666e13f 100644
  
          void rebuildAvatar();
  
-@@ -113,8 +136,14 @@ namespace MWGui
+@@ -113,11 +157,20 @@ namespace MWGui
          int mLastXSize;
          int mLastYSize;
  
@@ -1507,7 +1694,13 @@ index c4c9ce2..666e13f 100644
  
          bool mTrading;
          bool mUpdateNextFrame;
-@@ -146,6 +175,9 @@ namespace MWGui
++        bool mLuaCapture = false;
++        std::vector<LuaInventoryClick> mLuaClickQueue;
++        std::uint64_t mLuaClickGeneration = 0;
+ 
+         void toggleMaximized();
+ 
+@@ -146,6 +199,9 @@ namespace MWGui
          void onFilterChanged(MyGUI::Widget* sender);
          void onNameFilterChanged(MyGUI::EditBox* sender);
          void onAvatarClicked(MyGUI::Widget* sender);
@@ -1541,7 +1734,7 @@ index dd094e8..b62e2a1 100644
      protected:
          MWWorld::Ptr addItem(const ItemStack& item, size_t count, bool allowAutoEquip = true) override;
 diff --git a/apps/openmw/mwgui/windowmanagerimp.cpp b/apps/openmw/mwgui/windowmanagerimp.cpp
-index 2c27ece..3756205 100644
+index 2c27ece..4f9a151 100644
 --- a/apps/openmw/mwgui/windowmanagerimp.cpp
 +++ b/apps/openmw/mwgui/windowmanagerimp.cpp
 @@ -190,6 +190,7 @@ namespace MWGui
@@ -1603,7 +1796,54 @@ index 2c27ece..3756205 100644
          if (mGuiModes.empty() || mGuiModes.back() != mode)
          {
              // If this mode already exists somewhere in the stack, just bring it to the front.
-@@ -1493,7 +1522,8 @@ namespace MWGui
+@@ -1452,6 +1481,13 @@ namespace MWGui
+             throw;
+         }
+ 
++        // Rev170: book/scroll windows are untracked (no [Windows] keys,
++        // no clamp) and centre a fixed layout that can exceed the view
++        // (layout x GUI scaling x DPI), putting Take/Close off-screen.
++        // Fit-to-screen after setPtr (text/buttons set), before visible.
++        if (mode == GM_Book || mode == GM_Scroll)
++            fitBookOrScrollWindow(mode == GM_Scroll);
++
+         mKeyboardNavigation->restoreFocus(mode);
+ 
+         updateVisible();
+@@ -1474,6 +1510,32 @@ namespace MWGui
+         }
+     }
+ 
++    void WindowManager::fitBookOrScrollWindow(bool scroll)
++    {
++        WindowBase* window = scroll ? static_cast<WindowBase*>(mScrollWindow)
++                                    : static_cast<WindowBase*>(mBookWindow);
++        MyGUI::IntSize& layoutSize = scroll ? mScrollLayoutSize : mBookLayoutSize;
++        if (!window || !window->mMainWidget)
++            return;
++        if (layoutSize.width <= 0 || layoutSize.height <= 0)
++            layoutSize = window->mMainWidget->getSize();
++        if (layoutSize.width <= 0 || layoutSize.height <= 0)
++            return;
++        const MyGUI::IntSize viewSize = MyGUI::RenderManager::getInstance().getViewSize();
++        if (viewSize.width <= 0 || viewSize.height <= 0)
++            return;
++        // Scale down only, never up; 8px margin so Take/Close row is
++        // fully on-screen. Children keep their MyGUI alignments
++        // (bottom-anchored buttons move with the resized main widget).
++        const float scale = std::min({ 1.f,
++            static_cast<float>(viewSize.width - 8) / static_cast<float>(layoutSize.width),
++            static_cast<float>(viewSize.height - 8) / static_cast<float>(layoutSize.height) });
++        const int width = std::max(1, static_cast<int>(layoutSize.width * scale));
++        const int height = std::max(1, static_cast<int>(layoutSize.height * scale));
++        window->mMainWidget->setCoord((viewSize.width - width) / 2, (viewSize.height - height) / 2,
++            width, height);
++    }
++
+     void WindowManager::setCullMask(uint32_t mask)
+     {
+         mViewer->getCamera()->setCullMask(mask);
+@@ -1493,7 +1555,8 @@ namespace MWGui
      {
          if (mDragAndDrop && mDragAndDrop->mIsOnDragAndDrop)
          {
@@ -1613,7 +1853,7 @@ index 2c27ece..3756205 100644
          }
  
          if (!mGuiModes.empty())
-@@ -1548,6 +1578,10 @@ namespace MWGui
+@@ -1548,6 +1611,10 @@ namespace MWGui
              return;
          }
  
@@ -1624,7 +1864,7 @@ index 2c27ece..3756205 100644
          std::vector<GuiMode>::iterator it = mGuiModes.begin();
          while (it != mGuiModes.end())
          {
-@@ -2057,6 +2091,11 @@ namespace MWGui
+@@ -2057,6 +2124,11 @@ namespace MWGui
  
      void WindowManager::clear()
      {
@@ -1636,7 +1876,7 @@ index 2c27ece..3756205 100644
          mPlayerBounty = -1;
  
          for (const auto& window : mWindows)
-@@ -2812,3 +2851,15 @@ namespace MWGui
+@@ -2812,3 +2884,15 @@ namespace MWGui
              window->onInventoryUpdate(ptr);
      }
  }
@@ -1653,7 +1893,7 @@ index 2c27ece..3756205 100644
 +    }
 +}
 diff --git a/apps/openmw/mwgui/windowmanagerimp.hpp b/apps/openmw/mwgui/windowmanagerimp.hpp
-index 10b9400..b3142c6 100644
+index 10b9400..3500c32 100644
 --- a/apps/openmw/mwgui/windowmanagerimp.hpp
 +++ b/apps/openmw/mwgui/windowmanagerimp.hpp
 @@ -184,6 +184,9 @@ namespace MWGui
@@ -1666,7 +1906,19 @@ index 10b9400..b3142c6 100644
          MWGui::CountDialog* getCountDialog() override;
          MWGui::ConfirmationDialog* getConfirmationDialog() override;
          MWGui::TradeWindow* getTradeWindow() override;
-@@ -481,6 +484,7 @@ namespace MWGui
+@@ -462,6 +465,11 @@ namespace MWGui
+         InventoryWindow* mInventoryWindow;
+         ScrollWindow* mScrollWindow;
+         BookWindow* mBookWindow;
++        // Rev170 book/scroll fit-to-screen: layout size captured before
++        // first resize so repeated opens never shrink cumulatively.
++        MyGUI::IntSize mBookLayoutSize{ 0, 0 };
++        MyGUI::IntSize mScrollLayoutSize{ 0, 0 };
++        void fitBookOrScrollWindow(bool scroll);
+         CountDialog* mCountDialog;
+         TradeWindow* mTradeWindow;
+         SettingsWindow* mSettingsWindow;
+@@ -481,6 +489,7 @@ namespace MWGui
          PostProcessorHud* mPostProcessorHud;
          JailScreen* mJailScreen;
          ContainerWindow* mContainerWindow;
@@ -1675,7 +1927,7 @@ index 10b9400..b3142c6 100644
          InventoryTabsOverlay* mInventoryTabsOverlay;
  
 diff --git a/apps/openmw/mwlua/uibindings.cpp b/apps/openmw/mwlua/uibindings.cpp
-index ca23f4c..b589aa5 100644
+index ca23f4c..96dd540 100644
 --- a/apps/openmw/mwlua/uibindings.cpp
 +++ b/apps/openmw/mwlua/uibindings.cpp
 @@ -29,6 +29,8 @@
@@ -1687,7 +1939,7 @@ index ca23f4c..b589aa5 100644
  
  #include <format>
  
-@@ -473,6 +475,193 @@ namespace MWLua
+@@ -473,6 +475,241 @@ namespace MWLua
          // TODO
          // api["_showMouseCursor"] = [](bool) {};
  
@@ -1744,7 +1996,7 @@ index ca23f4c..b589aa5 100644
 +                auto object = options.get<sol::optional<LObject>>("object");
 +                auto item = options.get<sol::optional<LObject>>("item");
 +                auto count = options.get<sol::optional<double>>("count");
-+                if (!object.has_value() || !item.has_value() || !validInt(count, 1, 2147483647) // gold stacks can exceed 1e6; stack count still gates)
++                if (!object.has_value() || !item.has_value() || !validInt(count, 1, 2147483647)) // gold stacks can exceed 1e6; stack count still gates
 +                    return dragResult(thisState, { false, "invalid-args", 0, 0 });
 +                return dragResult(thisState,
 +                    drag->startDragFromLua(object->ptr(), item->ptr(), static_cast<std::size_t>(*count)));
@@ -1845,6 +2097,54 @@ index ca23f4c..b589aa5 100644
 +                    res["resource"] = luaManager->uiResourceManager()->registerTexture(std::move(data));
 +                    res["texture"] = path;
 +                }
++                return res;
++            }
++            catch (...)
++            {
++                res["ok"] = false;
++                res["reason"] = "exception";
++                return res;
++            }
++        };
++        // Vanilla-inventory capture (downstream rev170): barter sell and
++        // container/companion Alt-transfer clicks in the vanilla inventory
++        // queue for Lua instead of engine borrow/ItemTransfer-to-world.
++        // Feature-detect both functions; absent = rev169 fallback.
++        api["setVanillaInventoryCapture"] = [windowManager, menu](bool enabled) {
++            if (menu || !windowManager->getInventoryWindow())
++                return false;
++            try
++            {
++                windowManager->getInventoryWindow()->setLuaInventoryCapture(enabled);
++                return true;
++            }
++            catch (...)
++            {
++                return false;
++            }
++        };
++        api["pollVanillaInventoryClick"] = [windowManager, menu](sol::this_state thisState) {
++            sol::table res(thisState, sol::create);
++            if (menu || !windowManager->getInventoryWindow())
++            {
++                res["ok"] = false;
++                res["reason"] = "menu-context";
++                return res;
++            }
++            try
++            {
++                const auto click = windowManager->getInventoryWindow()->pollLuaInventoryClick();
++                res["ok"] = click.mOk;
++                if (click.mOk)
++                {
++                    res["action"] = click.mAction;
++                    res["item"] = LObject(click.mItem);
++                    res["count"] = static_cast<double>(click.mCount);
++                    res["equipped"] = click.mEquipped;
++                    res["generation"] = static_cast<double>(click.mGeneration);
++                }
++                else
++                    res["reason"] = "empty";
 +                return res;
 +            }
 +            catch (...)
@@ -2014,10 +2314,10 @@ index 54a6d39..0e68135 100644
          {
              mTextures.clear();
 diff --git a/files/lua_api/openmw/ui.lua b/files/lua_api/openmw/ui.lua
-index b603817..6681941 100644
+index b603817..d241059 100644
 --- a/files/lua_api/openmw/ui.lua
 +++ b/files/lua_api/openmw/ui.lua
-@@ -386,6 +386,39 @@
+@@ -386,6 +386,53 @@
  -- @field openmw.util#Vector2 offset Offset of this resource in the texture. (0, 0) by default
  -- @field openmw.util#Vector2 size Size of the resource in the texture. (0, 0) by default. 0 means the whole texture size is used.
  
@@ -2050,6 +2350,20 @@ index b603817..6681941 100644
 +-- Companion, never barter/pickpocket). activateCharacterPreview{x,y,width,
 +-- height} picks/equips with the same viewport math; out-of-bounds or
 +-- non-finite coordinates are refused, not clamped, before any drag handling.
++-- Vanilla-inventory capture (downstream rev170, feature-detect):
++-- setVanillaInventoryCapture(true) makes barter sell clicks and
++-- container/companion Alt-transfer clicks in the vanilla inventory
++-- window queue for Lua instead of borrowing items in the engine trade
++-- model or transferring to the world. Plain drag, equip/use and
++-- Interface-mode Alt-drop are unchanged. Poll every frame while a
++-- container/companion/barter menu is open; each click is returned
++-- exactly once, FIFO, with a monotonic generation. Disabling capture
++-- or leaving barter clears queued clicks.
++-- @function [parent=#ui] setVanillaInventoryCapture
++-- @param #boolean enabled
++-- @return #boolean ok (false in menu context / no inventory window)
++-- @function [parent=#ui] pollVanillaInventoryClick
++-- @return #table {ok, reason, action="sell"|"transfer", item, count, equipped, generation}
 +-- @function [parent=#ui] getCharacterPreview
 +-- @param #table options {width, height}
 +-- @return #table {ok, reason, width, height, uvRight, uvTop, resource, texture}

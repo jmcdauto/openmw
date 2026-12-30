@@ -1,23 +1,28 @@
-# Install + copied-save proof (minimal clicks, side-by-side only)
-Never overwrite Jack's install. Rollback = delete the copy folder.
-1. Download the single `openmw-ie-*` artifact, unzip once.
-2. Duplicate Jack's OpenMW install folder (copy/paste), name it `OpenMW-IE-test`.
-3. Artifact is flat: copy `openmw.exe`, `*.dll`, `osgPlugins-*` into it, replace all. Verify with hashes-all.txt (PowerShell Get-FileHash). Remove stale osgPlugins-*/DLLs not in hashes-all.txt first.
-   Keep `hashes.txt`/`CI-ID.txt`/`openmw.pdb` in that folder for diagnosis.
-4. Copy (not move) a save; launch the copy with isolated config/user-data
-   dirs so the real profile is untouched. Record CI-ID + save/cfg hashes.
-5. Proof order, count conserved after each, screenshot/log on any fail:
-   container take/put, partial stack, capacity-full refusal, take-all;
-   companion give/take + profit once, equipped refused;
-   ground drop + pickup; click-place and press-drag-release;
-   Esc/mode-exit cancel returns to original (no take);
-   barter unchanged (no doll, plain names, invest), pickpocket refused;
-   doll in IE container/companion: exact vanilla look, head/foot/weapon
-   click = visual slot, consumable decrements once, resize keeps UV;
-   bound item refused everywhere; save/reload after, no dup/loss.
-6. Any fail: stop, keep openmw.log + CI-ID + hashes, report exact step.
-
-Save matrix (copied save only, never original): vanilla save loads in test exe, save-as-copy, reload; test-saved copy back in vanilla exe OR record one-way; bridge/IE on vs off; missing/reordered content = stop, restore load order. Record ordered content= list + IE/bridge position, cfg/save hashes before+after (real profile must be unchanged).
-Exact launch: openmw.exe --config <test-config-dir> --user-data <test-user-data-dir> (dirs inside the copy, derived from a copy of Jack cfg preserving data=/content= order).
-Controller rows: pad model/mapping recorded; container/companion/barter navigation, hold+stick/D-pad drag equivalent, cancel button = Esc-cancel returns original, doll pick, disconnect/reconnect mid-drag, mouse<->pad switch, bindings preserved in isolated config. No pass criteria met = not controller-proven.
-SSH route (Pliebus side, design): preflight host-key/key-auth/allowlisted paths/disk/no running exe, dry-run idempotent script, staging-only transfer, zip+hash verify, fresh OpenMW-IE-test-<runid>, rollback manifest of created paths, rollback deletes only manifest paths after marker check, original hashes verified unchanged.
+# Install + proof rev170 (side-by-side, copied save only)
+Never overwrite Jack's install. Rollback = delete copy folder,
+restore Run14 + 24d983ea Lua tree + recorded settings.
+1. Download single `openmw-ie-<run_id>-<attempt>` artifact, unzip once.
+   CI-ID.txt must show openmw_rev f5641620fc052991563a42dc4b79923d0ebf1097
+   and patch_sha256 59c89b53386a623fced640b281a12497cd18ccd332c5516ac1da7d375af60940.
+   Mismatch = stop, report exact, do not install.
+2. Duplicate Jack's OpenMW folder as `OpenMW-IE-test-<run_id>`.
+   Copy flat artifact openmw.exe/*.dll/osgPlugins-* in, replace all;
+   remove stale DLLs/osgPlugins not in hashes-all.txt first.
+   Keep CI-ID.txt/hashes*.txt/openmw.pdb for diagnosis.
+3. Install Lua bundle/scripts/ from ie-barter-vanilla-left.zip
+   (8b53ef75) over the 24d983ea test tree in the copy only.
+4. Settings (record originals first): remove `inventory barter x = 2`
+   from settings.cfg [Windows] or restore recorded onscreen value,
+   else vanilla inventory stays offscreen in Barter. No [GUI] scaling
+   change needed for rev170 book fit; restore original if unwanted.
+5. Copied save, isolated --config/--user-data inside copy.
+   Acceptance ~18 clicks per REPORT.md 7c0e17bf: pickup regression;
+   container Alt vanilla->container exact + IE pane back, Ctrl=1
+   Shift=all; companion Alt exact/auto-equip; barter vanilla
+   inventory+doll left, IE Trade right, sell 1 + buy 1 + Offer
+   gold/items exact once, Alt sell registers never drops;
+   book/journal opens, Take+Close on-screen, Take +1 exact,
+   Alt world book instant +1 with pickup log recordId.
+STOP first count/gold/profit/bounty mismatch or missing log line;
+exact lines + journal recordId inline, no retry.
+Lua/C++/CI/Jack untested until this proof passes.

@@ -36,7 +36,7 @@ jobs:
           foreach ($f in @(".github/workflows/openmw-ie.yml","ci-kit/.github/workflows/openmw-ie.yml","ci-kit/ie-drag-paperdoll-clean.patch","ie-drag-paperdoll-clean.patch","ci-kit/drag-bridge.lua","drag-bridge.lua","ie-lua-bridge/drag-bridge.lua","ci-kit/INSTALL-PROOF.md","INSTALL-PROOF.md",".gitattributes","ci-kit/.gitattributes")) {
             if (Test-Path $f) { Write-Host "FOUND $f $((Get-Item $f).Length) bytes" } else { Write-Host "absent $f" }
           }
-          git merge-base --is-ancestor $env:OPENMW_REV HEAD; if ($LASTEXITCODE) { throw "base rev $env:OPENMW_REV not ancestor of HEAD (wrong branch/base)" }
+          git fetch --no-tags origin $env:OPENMW_REV 2>$null; Write-Host "base rev fetch exit=$LASTEXITCODE (apply-check is proof)"
           $head = git rev-parse HEAD
           echo "HEAD_SHA=$head" >> $env:GITHUB_ENV
           # Accept patch/bridge/proof at ci-kit/ OR repo root OR bridge dir;

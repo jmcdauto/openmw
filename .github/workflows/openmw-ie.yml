@@ -31,8 +31,35 @@ jobs:
           $head = git rev-parse HEAD
           echo "HEAD_SHA=$head" >> $env:GITHUB_ENV
           if (-not (Test-Path ci-kit/ie-drag-paperdoll-clean.patch)) { throw "patch missing at ci-kit/" }
-          $h=(Get-FileHash ci-kit/ie-drag-paperdoll-clean.patch -Algorithm SHA256).Hash.ToLower()
-          if ($h -ne $env:PATCH_SHA256) { throw "patch SHA mismatch $h (CRLF? check .gitattributes)" }
+          # CRLF-proof pin: browser/web-editor upload and Windows checkout
+          # (core.autocrlf) can rewrite LF->CRLF despite .gitattributes if
+          # attributes landed after the patch. PATCH_SHA256 pins the LF
+          # bytes; verify the CRLF/CR-normalized hash, then rewrite the
+          # runner copy to exact LF bytes before git apply. A content
+          # change still fails: only CR bytes before LF / lone CR are
+          # normalized, every other byte is hashed as-is.
+          $patchPath = (Resolve-Path ci-kit/ie-drag-paperdoll-clean.patch).Path
+          $bytes = [IO.File]::ReadAllBytes($patchPath)
+          $sha = [Security.Cryptography.SHA256]::Create()
+          $rawHash = ([BitConverter]::ToString($sha.ComputeHash($bytes))).Replace('-','').ToLower()
+          $norm = New-Object IO.MemoryStream
+          $cr = 0
+          for ($i = 0; $i -lt $bytes.Length; $i++) {
+            if ($bytes[$i] -eq 13) {
+              $cr++
+              if ($i + 1 -lt $bytes.Length -and $bytes[$i + 1] -eq 10) { continue }
+              $norm.WriteByte(10)
+            } else { $norm.WriteByte($bytes[$i]) }
+          }
+          $normBytes = $norm.ToArray()
+          $normHash = ([BitConverter]::ToString($sha.ComputeHash($normBytes))).Replace('-','').ToLower()
+          Write-Host "patch raw=$rawHash normalized=$normHash CR=$cr bytes=$($bytes.Length)->$($normBytes.Length)"
+          echo "PATCH_RAW_SHA256=$rawHash" >> $env:GITHUB_ENV
+          if ($normHash -ne $env:PATCH_SHA256) { throw "patch SHA mismatch raw=$rawHash normalized=$normHash (content differs, not just CRLF)" }
+          if ($rawHash -ne $normHash) {
+            [IO.File]::WriteAllBytes($patchPath, $normBytes)
+            Write-Host "patch CRLF-normalized to pinned LF bytes in runner"
+          }
           git apply --check ci-kit/ie-drag-paperdoll-clean.patch; if ($LASTEXITCODE) { throw "apply-check failed" }
           git apply ci-kit/ie-drag-paperdoll-clean.patch; if ($LASTEXITCODE) { throw "apply failed" }
       - shell: bash
@@ -138,6 +165,7 @@ jobs:
             "head_sha $env:HEAD_SHA"
             "github_sha ${{ github.sha }}"
             "patch_sha256 $env:PATCH_SHA256"
+            "patch_raw_sha256 $env:PATCH_RAW_SHA256"
             "deps_url $env:DEPS_URL"
             "deps_sha512 $env:DEPS_SHA512"
             "qt ${{ env.QT_VER }} ${{ env.QT_ARCH }} aqt ${{ env.AQT_VER }}"

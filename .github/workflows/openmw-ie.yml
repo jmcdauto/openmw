@@ -189,22 +189,90 @@ jobs:
           # Qt6 (via components) but deps/Qt/.../bin was never copied or on
           # PATH. Copy Qt+vcpkg DLLs beside the test exes AND prepend both
           # bins to PATH; missing Qt bin/Core = loud fail, never masked.
-          $bin = "${{ github.workspace }}/deps/vcpkg-x64-windows-${{ env.MSVC }}-${{ env.VCPKG_TAG }}/installed/x64-windows/bin"
+          $vcpkg = "${{ github.workspace }}/deps/vcpkg-x64-windows-${{ env.MSVC }}-${{ env.VCPKG_TAG }}/installed/x64-windows"
+          $bin = "$vcpkg/bin"
           $qtRoot = "${{ github.workspace }}/deps/Qt/${{ env.QT_VER }}/msvc2019_64"
           $qtBin = "$qtRoot/bin"
           if (-not (Test-Path "$qtBin/Qt6Core.dll")) { throw "Qt6Core.dll missing in $qtBin (aqt layout changed?)" }
           if (-not (Test-Path $bin)) { throw "vcpkg bin missing: $bin" }
-          cp $bin/*.dll $build
-          cp $qtBin/*.dll $build
-          # Qt platform plugin (QApplication in a suite would abort without
-          # it): copy beside exes + point Qt at the full plugin tree.
+          # Run11: STILL 0xc0000135 both suites after Qt+vcpkg-bin copy+PATH,
+          # so the missing DLL is in neither bin (candidates: MSVC CRT,
+          # soft_oal vs OpenAL32 name, DLLs in vcpkg subdirs/lib, Qt plugin
+          # deps). Fix-all: recursive copy of every non-debug DLL from the
+          # whole vcpkg tree + Qt bin + build subdirs beside the exes
+          # (first copy wins, never overwrite), MSVC redist CRT, OpenAL
+          # rename, then a dumpbin dependents CLOSURE check that fails
+          # listing every unresolved DLL before ctest runs.
+          $copied = @{}
+          function CopyDlls($root, $label) {
+            if (-not (Test-Path $root)) { Write-Host "copyDlls skip absent $label $root"; return }
+            $n = 0
+            Get-ChildItem $root -Recurse -Filter *.dll -ErrorAction SilentlyContinue |
+              Where-Object { $_.FullName -notmatch '\\debug\\' -and $_.DirectoryName -ne $build } |
+              ForEach-Object {
+                if (-not $copied.ContainsKey($_.Name.ToLower()) -and -not (Test-Path "$build/$($_.Name)")) {
+                  Copy-Item $_.FullName "$build/$($_.Name)"; $copied[$_.Name.ToLower()] = $_.FullName; $n++
+                }
+              }
+            Write-Host "copyDlls $label from $root added=$n"
+          }
+          CopyDlls $bin "vcpkg-bin"
+          CopyDlls $vcpkg "vcpkg-tree"
+          CopyDlls $qtBin "qt-bin"
+          CopyDlls $build "build-subdirs"
+          CopyDlls "${{ github.workspace }}/deps" "deps-tree"
+          # MSVC CRT redist (vcruntime140/MSVCP140/...): runner System32 has
+          # it, a clean Jack PC may not; ship it beside the exes.
+          $redistRoots = @()
+          if ($env:VCToolsRedistDir) { $redistRoots += $env:VCToolsRedistDir }
+          $redistRoots += "C:/Program Files/Microsoft Visual Studio/2022/Enterprise/VC/Redist/MSVC"
+          $redistRoots += "C:/Program Files/Microsoft Visual Studio/2022/Professional/VC/Redist/MSVC"
+          $redistRoots += "C:/Program Files/Microsoft Visual Studio/2022/Community/VC/Redist/MSVC"
+          foreach ($r in $redistRoots) {
+            # x64 CRT dirs only: first-wins must never grab x86/arm64 CRT.
+            if (Test-Path $r) { Get-ChildItem $r -Recurse -Directory -Filter "Microsoft.VC*.CRT" -ErrorAction SilentlyContinue |
+              Where-Object { $_.FullName -match '\\x64\\' } | ForEach-Object { CopyDlls $_.FullName "msvc-redist-x64" } }
+          }
+          if (-not (Test-Path "$build/vcruntime140.dll")) { Write-Host "WARN vcruntime140.dll not copied (redist not found); closure check will judge" }
+          # openal-soft sometimes ships soft_oal.dll; loader wants OpenAL32.
+          if ((Test-Path "$build/soft_oal.dll") -and -not (Test-Path "$build/OpenAL32.dll")) {
+            Copy-Item "$build/soft_oal.dll" "$build/OpenAL32.dll"; Write-Host "renamed soft_oal.dll -> OpenAL32.dll"
+          }
           if (Test-Path "$qtRoot/plugins/platforms") { cp -Recurse "$qtRoot/plugins/platforms" $build }
           $env:QT_PLUGIN_PATH = "$qtRoot/plugins"
           $env:PATH = "$qtBin;$bin;$build;$env:PATH"
-          Write-Host "test DLLs: qtBin=$qtBin vcpkgBin=$bin buildDlls=$((Get-ChildItem $build -Filter *.dll).Count)"
-          foreach ($t in @("components-tests","openmw-tests")) {
-            Write-Host "dependents $t.exe:"; dumpbin /dependents "$build/$t.exe" | Select-String '\.dll'
+          # Run11 exact dependents (openmw-tests): name-check each in
+          # build root so the log directly shows which of the 177 copied
+          # DLLs was absent (suspects icu*78, av*-62/60, boost vc143).
+          $expected = @("OpenAL32.dll","avcodec-62.dll","avformat-62.dll","avutil-60.dll","swresample-6.dll","osgParticle.dll","osgViewer.dll","osgShadow.dll","osgAnimation.dll","osgDB.dll","osgUtil.dll","osg.dll","boost_program_options-vc143-mt-x64-1_90.dll","SDL2.dll","MyGUIEngine.dll","lua51.dll","lz4.dll","icuuc78.dll","icuin78.dll","icudt78.dll","zlib1.dll","Qt6Widgets.dll","Qt6Core.dll","Qt6Gui.dll","MSVCP140.dll","VCRUNTIME140.dll","VCRUNTIME140_1.dll")
+          foreach ($e in $expected) { Write-Host "expected $e present=$(Test-Path "$build/$e")" }
+          $buildDlls = @(Get-ChildItem $build -Filter *.dll)
+          Write-Host "test DLLs: qtBin=$qtBin vcpkgBin=$bin buildDlls=$($buildDlls.Count)"
+          Write-Host ("build DLL list: " + (($buildDlls | Sort-Object Name | ForEach-Object Name) -join ", "))
+          # Dependents closure: walk dumpbin /dependents from both exes
+          # through every resolved DLL; unresolved non-system = loud fail
+          # with the exact missing names (self-diagnosing, no guessing).
+          $searchDirs = @($build, $qtBin, $bin, "$env:SystemRoot/System32", "$env:SystemRoot/SysWOW64") + ($env:PATH -split ';' | Where-Object { $_ })
+          function ResolveDll($name) {
+            foreach ($d in $searchDirs) { if ($d -and (Test-Path "$d/$name")) { return "$d/$name" } }
+            return $null
           }
+          $seen = @{}; $missing = @{}; $queue = [Collections.Queue]::new()
+          foreach ($t in @("components-tests","openmw-tests")) { $queue.Enqueue("$build/$t.exe") }
+          while ($queue.Count) {
+            $f = $queue.Dequeue(); $key = [IO.Path]::GetFileName($f).ToLower()
+            if ($seen.ContainsKey($key)) { continue }; $seen[$key] = $true
+            $deps = @(dumpbin /dependents $f 2>$null | Select-String -Pattern '^\s+(\S+\.dll)\s*$' | ForEach-Object { $_.Matches[0].Groups[1].Value })
+            Write-Host "dependents $([IO.Path]::GetFileName($f)): $($deps -join ', ')"
+            foreach ($d in $deps) {
+              if ($d -match '^(api-ms-|ext-ms-)') { continue }
+              $r = ResolveDll $d
+              if ($r) { if ($r -notmatch 'System32|SysWOW64') { $queue.Enqueue($r) } }
+              else { $missing[$d.ToLower()] = $d }
+            }
+          }
+          if ($missing.Count) { throw "MISSING DLLS (closure): $(($missing.Values | Sort-Object) -join ', ')" }
+          Write-Host "DLL closure OK: $($seen.Count) files walked, 0 missing"
           # Registration comes from enable_testing()+add_test() in the patch;
           # zero or missing suites fail, never masked.
           $listed = ctest --test-dir $build -N
@@ -222,8 +290,23 @@ jobs:
           $build = "${{ github.workspace }}/build"
           $exe = "$build/openmw.exe"
           if (-not (Test-Path $exe)) { throw "openmw.exe missing after build (no masking)" }
-          $bin = "${{ github.workspace }}/deps/vcpkg-x64-windows-${{ env.MSVC }}-${{ env.VCPKG_TAG }}/installed/x64-windows/bin"
-          cp $bin/*.dll $build
+          $vcpkg = "${{ github.workspace }}/deps/vcpkg-x64-windows-${{ env.MSVC }}-${{ env.VCPKG_TAG }}/installed/x64-windows"
+          $bin = "$vcpkg/bin"
+          # Run11 fix-all also for shipped exe: recursive non-debug DLLs
+          # from whole vcpkg tree (first wins), MSVC redist, OpenAL rename.
+          Get-ChildItem $vcpkg -Recurse -Filter *.dll -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -notmatch '\\debug\\' } |
+            ForEach-Object { if (-not (Test-Path "$build/$($_.Name)")) { Copy-Item $_.FullName "$build/$($_.Name)" } }
+          $redistRoots = @()
+          if ($env:VCToolsRedistDir) { $redistRoots += $env:VCToolsRedistDir }
+          $redistRoots += "C:/Program Files/Microsoft Visual Studio/2022/Enterprise/VC/Redist/MSVC"
+          foreach ($r in $redistRoots) {
+            if (Test-Path $r) { Get-ChildItem $r -Recurse -Filter *.dll | Where-Object { $_.FullName -match 'x64' } |
+              ForEach-Object { if (-not (Test-Path "$build/$($_.Name)")) { Copy-Item $_.FullName "$build/$($_.Name)" } } }
+          }
+          if ((Test-Path "$build/soft_oal.dll") -and -not (Test-Path "$build/OpenAL32.dll")) {
+            Copy-Item "$build/soft_oal.dll" "$build/OpenAL32.dll"; Write-Host "renamed soft_oal.dll -> OpenAL32.dll"
+          }
           # Same Run10 root cause for the shipped exe: openmw links Qt6 via
           # components, so Qt DLLs (+platform plugin) must ship beside it or
           # the staged/Jack copy dies 0xc0000135. Missing Qt = loud fail.

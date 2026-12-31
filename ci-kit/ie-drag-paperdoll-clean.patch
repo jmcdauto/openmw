@@ -1,15 +1,16 @@
 diff --git a/CHANGELOG.md b/CHANGELOG.md
-index 461f623..2a951b2 100644
+index e1c614d..2a951b2 100644
 --- a/CHANGELOG.md
 +++ b/CHANGELOG.md
-@@ -1,6 +1,7 @@
+@@ -1,6 +1,8 @@
  0.52.0
  ------
  
 +    Feature: Lua UI drag bridge (getDraggedItem/startDrag/completeDrag/cancelDrag, mandatory generation, opened-object legitimacy) and character preview (getCharacterPreview/activateCharacterPreview); downstream API revision 171 (feature-detect, do not assume upstream numbering); vanilla-inventory capture (setVanillaInventoryCapture/pollVanillaInventoryClick: barter sell + container/companion Alt-transfer clicks queue for Lua, no engine borrow/drop) and book/scroll fit-to-screen (Take/Close on-screen); vanilla window rects (getVanillaWindowRects/isPointerOverVanillaWindow: exact all-GuiMode + modal geometry for Lua pointer exclusion) and character preview rect (getCharacterPreviewRect)
- 
++
      Bug #2633: Problems with water and transparent objects
      Bug #2708: Launcher: the position of disabled content files is not saved
+     Bug #4749: Refraction in the water shader causes artifacts
 diff --git a/CMakeLists.txt b/CMakeLists.txt
 index e7dd12c..aef3d87 100644
 --- a/CMakeLists.txt
@@ -66,7 +67,7 @@ index e7dd12c..aef3d87 100644
  if (WIN32)
      if (MSVC)
 diff --git a/apps/openmw/mwbase/windowmanager.hpp b/apps/openmw/mwbase/windowmanager.hpp
-index 141111f..dd4a95e 100644
+index 4c1caea..dd4a95e 100644
 --- a/apps/openmw/mwbase/windowmanager.hpp
 +++ b/apps/openmw/mwbase/windowmanager.hpp
 @@ -12,6 +12,7 @@
@@ -85,7 +86,7 @@ index 141111f..dd4a95e 100644
      class Layout;
  
      class Console;
-@@ -156,6 +158,44 @@ namespace MWBase
+@@ -156,6 +158,48 @@ namespace MWBase
  
          /// \todo investigate, if we really need to expose every single lousy UI element to the outside world
          virtual MWGui::InventoryWindow* getInventoryWindow() = 0;
@@ -127,9 +128,13 @@ index 141111f..dd4a95e 100644
 +            std::string mKind = "vanilla"; // vanilla|lua|hud|system
 +        };
 +        virtual std::vector<VanillaWindowRect> getVanillaWindowRectsForLua() { return {}; }
-         // Non-pure defaults keep existing mocks/test doubles instantiable.
-         virtual MWGui::DragAndDrop* getDragAndDrop() { return nullptr; }
-         virtual MWWorld::Ptr getOpenContainerObject() const { return MWWorld::Ptr(); }
++        // Non-pure defaults keep existing mocks/test doubles instantiable.
++        virtual MWGui::DragAndDrop* getDragAndDrop() { return nullptr; }
++        virtual MWWorld::Ptr getOpenContainerObject() const { return MWWorld::Ptr(); }
++        virtual MWWorld::Ptr getOpenCompanionObject() const { return MWWorld::Ptr(); }
+         virtual MWGui::CountDialog* getCountDialog() = 0;
+         virtual MWGui::ConfirmationDialog* getConfirmationDialog() = 0;
+         virtual MWGui::TradeWindow* getTradeWindow() = 0;
 diff --git a/apps/openmw/mwgui/companionitemmodel.cpp b/apps/openmw/mwgui/companionitemmodel.cpp
 index c438dbb..1130b88 100644
 --- a/apps/openmw/mwgui/companionitemmodel.cpp
@@ -3563,7 +3568,7 @@ index 3322f4c..04dcf66 100644
          bool onControllerButtonEvent(const SDL_ControllerButtonEvent& arg) override;
          void setActiveControllerWindow(bool active) override;
 diff --git a/apps/openmw/mwgui/windowmanagerimp.cpp b/apps/openmw/mwgui/windowmanagerimp.cpp
-index e437b21..c4b36b4 100644
+index 2c27ece..c4b36b4 100644
 --- a/apps/openmw/mwgui/windowmanagerimp.cpp
 +++ b/apps/openmw/mwgui/windowmanagerimp.cpp
 @@ -190,6 +190,7 @@ namespace MWGui
@@ -3693,10 +3698,11 @@ index e437b21..c4b36b4 100644
          std::vector<GuiMode>::iterator it = mGuiModes.begin();
          while (it != mGuiModes.end())
          {
-@@ -1668,6 +1735,145 @@ namespace MWGui
+@@ -1667,6 +1734,146 @@ namespace MWGui
+     {
          return mGuiModeStates[mode].mWindows;
      }
- 
++
 +    std::vector<MWBase::WindowManager::VanillaWindowRect> WindowManager::getVanillaWindowRectsForLua()
 +    {
 +        // Rev171 pointer exclusion, comprehensive registry: every
@@ -3839,7 +3845,7 @@ index e437b21..c4b36b4 100644
      MWGui::InventoryWindow* WindowManager::getInventoryWindow()
      {
          return mInventoryWindow;
-@@ -2058,6 +2264,11 @@ namespace MWGui
+@@ -2057,6 +2264,11 @@ namespace MWGui
  
      void WindowManager::clear()
      {
@@ -3851,7 +3857,7 @@ index e437b21..c4b36b4 100644
          mPlayerBounty = -1;
  
          for (const auto& window : mWindows)
-@@ -2813,3 +3024,15 @@ namespace MWGui
+@@ -2812,3 +3024,15 @@ namespace MWGui
              window->onInventoryUpdate(ptr);
      }
  }
@@ -3909,7 +3915,7 @@ index 10b9400..7e1943d 100644
          InventoryTabsOverlay* mInventoryTabsOverlay;
  
 diff --git a/apps/openmw/mwlua/uibindings.cpp b/apps/openmw/mwlua/uibindings.cpp
-index 503d013..a341980 100644
+index ca23f4c..a341980 100644
 --- a/apps/openmw/mwlua/uibindings.cpp
 +++ b/apps/openmw/mwlua/uibindings.cpp
 @@ -1,5 +1,8 @@
@@ -3939,10 +3945,116 @@ index 503d013..a341980 100644
  
  #include <format>
  
-@@ -579,6 +586,98 @@ namespace MWLua
-                 return dragResult(thisState, { false, "exception", callerGeneration, 0 });
-             }
-         };
+@@ -473,6 +480,1998 @@ namespace MWLua
+         // TODO
+         // api["_showMouseCursor"] = [](bool) {};
+ 
++
++        // Drag bridge + character preview (player context only; menu gets refused results).
++        // Generation is caller-held and mandatory for complete/cancel: read it
++        // from startDrag/getDraggedItem and pass it back; finish() bumps it.
++        auto dragResult = [](sol::this_state thisState, const MWGui::DragAndDrop::LuaDragResult& r) {
++            sol::table res(thisState, sol::create);
++            res["ok"] = r.mOk;
++            res["reason"] = r.mReason;
++            res["generation"] = static_cast<double>(r.mGeneration);
++            res["count"] = static_cast<double>(r.mCount);
++            return res;
++        };
++        // Lua numbers are doubles: generations must stay exactly representable.
++        auto validGeneration = [](const sol::optional<double>& g) {
++            return g.has_value() && std::isfinite(*g) && *g >= 1 && *g <= 9007199254740991.0
++                && *g == std::floor(*g);
++        };
++        auto validInt = [](const sol::optional<double>& v, double lo, double hi) {
++            return v.has_value() && std::isfinite(*v) && *v >= lo && *v <= hi && *v == std::floor(*v);
++        };
++        api["getDraggedItem"] = [windowManager, menu](sol::this_state thisState) {
++            sol::table res(thisState, sol::create);
++            MWGui::DragAndDrop* drag = menu ? nullptr : windowManager->getDragAndDrop();
++            if (!drag)
++            {
++                res["active"] = false;
++                return res;
++            }
++            const auto info = drag->getLuaDragInfo();
++            res["active"] = info.mActive;
++            if (info.mActive)
++            {
++                res["item"] = LObject(info.mItem);
++                res["count"] = static_cast<double>(info.mCount);
++                res["generation"] = static_cast<double>(info.mGeneration);
++                if (!info.mSourceObject.isEmpty())
++                    res["source"] = LObject(info.mSourceObject);
++                res["sourceKind"] = info.mSourceKind;
++                res["startedByLua"] = info.mStartedByLua;
++                res["bound"] = info.mBound;
++            }
++            return res;
++        };
++        api["startDrag"] = [windowManager, menu, dragResult, validInt](
++                               sol::this_state thisState, sol::table options) {
++            MWGui::DragAndDrop* drag = menu ? nullptr : windowManager->getDragAndDrop();
++            if (!drag)
++                return dragResult(thisState, { false, "menu-context", 0, 0 });
++            try
++            {
++                auto object = options.get<sol::optional<LObject>>("object");
++                auto item = options.get<sol::optional<LObject>>("item");
++                auto count = options.get<sol::optional<double>>("count");
++                if (!object.has_value() || !item.has_value() || !validInt(count, 1, 2147483647)) // gold stacks can exceed 1e6; stack count still gates
++                    return dragResult(thisState, { false, "invalid-args", 0, 0 });
++                return dragResult(thisState,
++                    drag->startDragFromLua(object->ptr(), item->ptr(), static_cast<std::size_t>(*count)));
++            }
++            catch (...)
++            {
++                return dragResult(thisState, { false, "exception", 0, 0 });
++            }
++        };
++        api["completeDrag"] = [windowManager, menu, dragResult, validGeneration](
++                                  sol::this_state thisState, sol::table options) {
++            MWGui::DragAndDrop* drag = menu ? nullptr : windowManager->getDragAndDrop();
++            if (!drag)
++                return dragResult(thisState, { false, "menu-context", 0, 0 });
++            std::uint64_t callerGeneration = 0;
++            try
++            {
++                auto generation = options.get<sol::optional<double>>("generation");
++                auto target = options.get<sol::optional<LObject>>("target");
++                auto claimed = options.get<sol::optional<bool>>("claimedByLua");
++                if (!validGeneration(generation))
++                    return dragResult(thisState, { false, "stale-generation", 0, 0 });
++                callerGeneration = static_cast<std::uint64_t>(*generation);
++                return dragResult(thisState,
++                    drag->completeDragFromLua(callerGeneration,
++                        target.has_value() ? target->ptr() : MWWorld::Ptr(),
++                        claimed.has_value() && *claimed));
++            }
++            catch (...)
++            {
++                return dragResult(thisState, { false, "exception", callerGeneration, 0 });
++            }
++        };
++        api["cancelDrag"] = [windowManager, menu, dragResult, validGeneration](
++                                sol::this_state thisState, sol::table options) {
++            MWGui::DragAndDrop* drag = menu ? nullptr : windowManager->getDragAndDrop();
++            if (!drag)
++                return dragResult(thisState, { false, "menu-context", 0, 0 });
++            std::uint64_t callerGeneration = 0;
++            try
++            {
++                auto generation = options.get<sol::optional<double>>("generation");
++                if (!validGeneration(generation))
++                    return dragResult(thisState, { false, "stale-generation", 0, 0 });
++                callerGeneration = static_cast<std::uint64_t>(*generation);
++                return dragResult(thisState, drag->cancelDragFromLua(callerGeneration));
++            }
++            catch (...)
++            {
++                return dragResult(thisState, { false, "exception", callerGeneration, 0 });
++            }
++        };
 +        auto checkResult = [](sol::this_state thisState, const MWGui::DragAndDrop::LuaCheckResult& r) {
 +            sol::table res(thisState, sol::create);
 +            res["ok"] = r.mOk;
@@ -4035,13 +4147,111 @@ index 503d013..a341980 100644
 +        };
 +        api["transferItem"] = transferBinding;
 +        api["transferItems"] = transferBinding;
-         // Character preview: no dedicated Lua RTT (would need a second preview
-         // owner); the vanilla RTT viewport is borrowed and restored. Callers
-         // MUST refresh per frame while displayed (equipment/animation changes
-@@ -684,6 +783,235 @@ namespace MWLua
-                 return res;
-             }
-         };
++        // Character preview: no dedicated Lua RTT (would need a second preview
++        // owner); the vanilla RTT viewport is borrowed and restored. Callers
++        // MUST refresh per frame while displayed (equipment/animation changes
++        // and MyGUI resize UV resets are only picked up on refresh); a stale
++        // resource shows the last refreshed frame, frozen after window clear.
++        api["getCharacterPreview"] = [windowManager, menu, luaManager = context.mLuaManager, validInt](
++                                         sol::this_state thisState, sol::table options) {
++            sol::table res(thisState, sol::create);
++            if (menu || !windowManager->getInventoryWindow())
++            {
++                res["ok"] = false;
++                res["reason"] = "menu-context";
++                return res;
++            }
++            try
++            {
++                auto width = options.get<sol::optional<double>>("width");
++                auto height = options.get<sol::optional<double>>("height");
++                if (!validInt(width, 1, 4096) || !validInt(height, 1, 4096))
++                {
++                    res["ok"] = false;
++                    res["reason"] = "invalid-args";
++                    return res;
++                }
++                const auto info = windowManager->getInventoryWindow()->refreshCharacterPreviewForLua(
++                    static_cast<int>(*width), static_cast<int>(*height));
++                const bool previewOk = info.mWidth > 0 && info.mTexture != nullptr;
++                res["ok"] = previewOk;
++                if (!previewOk)
++                    res["reason"] = "mode-not-allowed";
++                res["width"] = info.mWidth;
++                res["height"] = info.mHeight;
++                res["uvRight"] = info.mUvRight;
++                res["uvTop"] = info.mUvTop;
++                if (info.mTexture != nullptr)
++                {
++                    // New resource per size (path encodes it); never mutate an
++                    // existing resource. Shared texture ownership, see above.
++                    const std::string path = "openmw/character-preview-" + std::to_string(info.mWidth) + "x"
++                        + std::to_string(info.mHeight);
++                    LuaUi::TextureData data;
++                    data.mPath = VFS::Path::Normalized(std::string(path));
++                    data.mOffset = osg::Vec2f(0.f, 0.f);
++                    data.mSize = osg::Vec2f(static_cast<float>(info.mWidth), static_cast<float>(info.mHeight));
++                    data.mGuiTexture = info.mTexture;
++                    res["resource"] = luaManager->uiResourceManager()->registerTexture(std::move(data));
++                    res["texture"] = path;
++                }
++                return res;
++            }
++            catch (...)
++            {
++                res["ok"] = false;
++                res["reason"] = "exception";
++                return res;
++            }
++        };
++        // Vanilla-inventory capture (downstream rev170): barter sell and
++        // container/companion Alt-transfer clicks in the vanilla inventory
++        // queue for Lua instead of engine borrow/ItemTransfer-to-world.
++        // Feature-detect both functions; absent = rev169 fallback.
++        api["setVanillaInventoryCapture"] = [windowManager, menu](bool enabled) {
++            if (menu || !windowManager->getInventoryWindow())
++                return false;
++            try
++            {
++                windowManager->getInventoryWindow()->setLuaInventoryCapture(enabled);
++                return true;
++            }
++            catch (...)
++            {
++                return false;
++            }
++        };
++        api["pollVanillaInventoryClick"] = [windowManager, menu](sol::this_state thisState) {
++            sol::table res(thisState, sol::create);
++            if (menu || !windowManager->getInventoryWindow())
++            {
++                res["ok"] = false;
++                res["reason"] = "menu-context";
++                return res;
++            }
++            try
++            {
++                const auto click = windowManager->getInventoryWindow()->pollLuaInventoryClick();
++                res["ok"] = click.mOk;
++                if (click.mOk)
++                {
++                    res["action"] = click.mAction;
++                    res["item"] = LObject(click.mItem);
++                    res["count"] = static_cast<double>(click.mCount);
++                    res["equipped"] = click.mEquipped;
++                    res["generation"] = static_cast<double>(click.mGeneration);
++                }
++                else
++                    res["reason"] = "empty";
++                return res;
++            }
++            catch (...)
++            {
++                res["ok"] = false;
++                res["reason"] = "exception";
++                return res;
++            }
++        };
 +        api["adjustVanillaBarterBorrow"] = [windowManager, menu, validInt, validGeneration](
 +                                               sol::this_state thisState, sol::table options) {
 +            sol::table res(thisState, sol::create);
@@ -4271,13 +4481,51 @@ index 503d013..a341980 100644
 +                return res;
 +            }
 +        };
-         // Vanilla doll geometry only (no RTT, no equip): always returns the
-         // full table shape, never throws, callable in Barter/Dialogue so
-         // suppression is provable. Feature-detect this function; do not
-@@ -729,6 +1057,1397 @@ namespace MWLua
-                 return res;
-             }
-         };
++        // Vanilla doll geometry only (no RTT, no equip): always returns the
++        // full table shape, never throws, callable in Barter/Dialogue so
++        // suppression is provable. Feature-detect this function; do not
++        // gate on API revision. Query fresh per press/release/mode event.
++        api["getCharacterPreviewRect"] = [windowManager, menu](sol::this_state thisState) {
++            sol::table res(thisState, sol::create);
++            res["ok"] = false;
++            res["visible"] = false;
++            res["allowed"] = false;
++            res["reason"] = menu ? "menu-context" : "no-window";
++            res["mode"] = "";
++            res["x"] = 0;
++            res["y"] = 0;
++            res["width"] = 0;
++            res["height"] = 0;
++            res["screenWidth"] = 0;
++            res["screenHeight"] = 0;
++            if (menu || !windowManager->getInventoryWindow())
++                return res;
++            try
++            {
++                const auto rect = windowManager->getInventoryWindow()->characterPreviewRectForLua();
++                res["ok"] = rect.mOk;
++                res["visible"] = rect.mVisible;
++                res["allowed"] = rect.mAllowed;
++                res["reason"] = rect.mReason;
++                const auto modeIt = modeToName.find(rect.mMode);
++                res["mode"] = modeIt != modeToName.end() ? modeIt->second : std::string_view("");
++                res["x"] = rect.mX;
++                res["y"] = rect.mY;
++                res["width"] = rect.mWidth;
++                res["height"] = rect.mHeight;
++                res["screenWidth"] = rect.mScreenWidth;
++                res["screenHeight"] = rect.mScreenHeight;
++                return res;
++            }
++            catch (...)
++            {
++                res["ok"] = false;
++                res["visible"] = false;
++                res["allowed"] = false;
++                res["reason"] = "exception";
++                return res;
++            }
++        };
 +        // Vanilla window rects (downstream rev171): exact geometry
 +        // of every vanilla window for Lua pointer exclusion. Always
 +        // full shape, never throws. Feature-detect; absent = Lua
@@ -5669,9 +5917,61 @@ index 503d013..a341980 100644
 +            };
 +            return handle;
 +        };
-         api["activateCharacterPreview"] = [windowManager, menu, validInt](sol::table options) {
-             if (menu || !windowManager->getInventoryWindow())
-                 return false;
++        api["activateCharacterPreview"] = [windowManager, menu, validInt](sol::table options) {
++            if (menu || !windowManager->getInventoryWindow())
++                return false;
++            try
++            {
++                auto x = options.get<sol::optional<double>>("x");
++                auto y = options.get<sol::optional<double>>("y");
++                auto width = options.get<sol::optional<double>>("width");
++                auto height = options.get<sol::optional<double>>("height");
++                // Finite/integral/range validated here, out-of-bounds refused
++                // (not clamped) in the window, before any drag branch.
++                if (!validInt(x, 0, 4095) || !validInt(y, 0, 4095) || !validInt(width, 1, 4096)
++                    || !validInt(height, 1, 4096) || *x >= *width || *y >= *height)
++                    return false;
++                return windowManager->getInventoryWindow()->activateCharacterPreviewForLua(
++                    static_cast<int>(*x), static_cast<int>(*y), static_cast<int>(*width),
++                    static_cast<int>(*height));
++            }
++            catch (...)
++            {
++                return false;
++            }
++        };
++
+         return api;
+     }
+ 
+diff --git a/apps/openmw/mwlua/worldbindings.cpp b/apps/openmw/mwlua/worldbindings.cpp
+index 0606c5f..b1d5362 100644
+--- a/apps/openmw/mwlua/worldbindings.cpp
++++ b/apps/openmw/mwlua/worldbindings.cpp
+@@ -26,6 +26,7 @@
+ #include "../mwbase/statemanager.hpp"
+ #include "../mwbase/windowmanager.hpp"
+ #include "../mwbase/world.hpp"
++#include "../mwgui/draganddrop.hpp"
+ #include "../mwworld/action.hpp"
+ #include "../mwworld/class.hpp"
+ #include "../mwworld/datetimemanager.hpp"
+@@ -163,6 +164,15 @@ namespace MWLua
+         addWorldTimeBindings(api, context);
+         addCellGetters(api, context);
+         api["mwscript"] = initMWScriptBindings(context);
++        // UI access grants (world-grade, same-cell, not saved).
++        api["grantUiAccess"] = [](GObject object) {
++            MWGui::DragAndDrop* drag = MWBase::Environment::get().getWindowManager()->getDragAndDrop();
++            return drag != nullptr && drag->grantUiAccess(object.ptr());
++        };
++        api["revokeUiAccess"] = [](GObject object) {
++            MWGui::DragAndDrop* drag = MWBase::Environment::get().getWindowManager()->getDragAndDrop();
++            return drag != nullptr && drag->revokeUiAccess(object.ptr());
++        };
+ 
+         ObjectLists* objectLists = context.mObjectLists;
+         api["activeActors"] = GObjectList{ objectLists->getActorsInScene() };
 diff --git a/components/lua_ui/image.cpp b/components/lua_ui/image.cpp
 index c55194b..634f214 100644
 --- a/components/lua_ui/image.cpp
@@ -5805,14 +6105,75 @@ index 54a6d39..0e68135 100644
          {
              mTextures.clear();
 diff --git a/files/lua_api/openmw/ui.lua b/files/lua_api/openmw/ui.lua
-index 8b2ef8f..31fedaa 100644
+index b603817..31fedaa 100644
 --- a/files/lua_api/openmw/ui.lua
 +++ b/files/lua_api/openmw/ui.lua
-@@ -448,7 +448,33 @@
- -- @function [parent=#ui] getCharacterPreviewRect
- -- @return #table {ok, reason, visible, allowed, mode, x, y, width, height, screenWidth, screenHeight}
+@@ -386,6 +386,96 @@
+ -- @field openmw.util#Vector2 offset Offset of this resource in the texture. (0, 0) by default
+ -- @field openmw.util#Vector2 size Size of the resource in the texture. (0, 0) by default. 0 means the whole texture size is used.
  
--
++---
++-- Drag bridge (downstream API revision 169; feature-detect these functions).
++-- getDraggedItem() -> {active, item, count, generation, source, sourceKind, startedByLua, bound}
++-- startDrag{object, item, count} -> {ok, reason, generation, count}; bound items
++-- in a container/companion/corpse are refused before any crime hook/move.
++-- completeDrag{generation, target} / cancelDrag{generation} (returns to the original source, even
++-- after mode exit; Esc/mode-exit do the same). Generation is mandatory
++-- caller-held capability: startDrag returns it only to the starter and
++-- getDraggedItem omits it for Lua-started drags (vanilla-started drags expose
++-- it for click-place). finish() bumps it, so a stale generation can never
++-- double-complete; failures echo the caller generation (start failures leak
++-- no live generation). Use the returned count, it may be clamped on
++-- revalidation. Commit revalidates player state, equipped state and source
++-- identity. Count cap is the stack count (gold stacks over 1,000,000 work).
++-- @function [parent=#ui] getDraggedItem
++
++---
++-- Character preview (exact vanilla paperdoll RTT, borrowed viewport, no
++-- dedicated Lua RTT). Refresh PER FRAME while displayed and after equipment
++-- changes: a stale resource shows the last refreshed frame (frozen after the
++-- inventory window clears; the texture itself is shared-owned, never
++-- dangling). Use result.resource as an Image widget props.resource; a new
++-- size is a new resource and superseded GUI resources are pruned from the
++-- registry. Requested size is aspect-clamped to the RTT: use returned
++-- width/height as the true viewport aspect. Same mode gate as activate
++-- (Inventory/Container/
++-- Companion, never barter/pickpocket). activateCharacterPreview{x,y,width,
++-- height} picks/equips with the same viewport math; out-of-bounds or
++-- non-finite coordinates are refused, not clamped, before any drag handling.
++-- Vanilla-inventory capture (downstream rev170, feature-detect):
++-- setVanillaInventoryCapture(true) makes barter sell clicks and
++-- container/companion Alt-transfer clicks in the vanilla inventory
++-- window queue for Lua instead of borrowing items in the engine trade
++-- model or transferring to the world. Plain drag, equip/use and
++-- Interface-mode Alt-drop are unchanged. Poll every frame while a
++-- container/companion/barter menu is open; each click is returned
++-- exactly once, FIFO, with a monotonic generation. Disabling capture
++-- or leaving barter clears queued clicks.
++-- @function [parent=#ui] setVanillaInventoryCapture
++-- @param #boolean enabled
++-- @return #boolean ok (false in menu context / no inventory window)
++-- @function [parent=#ui] pollVanillaInventoryClick
++-- @return #table {ok, reason, action="sell"|"transfer", item, count, equipped, generation}
++-- @function [parent=#ui] getCharacterPreview
++-- @param #table options {width, height}
++-- @return #table {ok, reason, width, height, uvRight, uvTop, resource, texture}
++
++---
++-- Geometry of the exact vanilla paperdoll widget (not the Lua RTT above):
++-- raw absolute MyGUI rect, top-left origin, GUI pixels, unclamped. Read-only,
++-- no arguments, never throws, callable in Barter/Dialogue so suppression is
++-- provable. visible = window/avatar/ancestors visible, non-empty,
++-- intersecting screen, mode not Barter/Dialogue; allowed is the same gate as
++-- getCharacterPreview/activateCharacterPreview. ok=false only for
++-- menu-context/no-window/not-main-thread/no-avatar/exception; a hidden doll
++-- is ok=true, visible=false, reason="hidden" (other reasons: "offscreen",
++-- "barter-suppressed", "dialogue-suppressed", "" when visible). Query fresh
++-- at each press/release/mode-change event; never cache across frames.
++-- Feature-detect this function; do not gate on API revision.
++-- @function [parent=#ui] getCharacterPreviewRect
++-- @return #table {ok, reason, visible, allowed, mode, x, y, width, height, screenWidth, screenHeight}
++
 +---
 +-- Exact geometry of every vanilla window (all GuiMode windows plus
 +-- count/confirmation/settings/console/wait and current modals) for pointer
@@ -5840,10 +6201,11 @@ index 8b2ef8f..31fedaa 100644
 +-- @param #number x
 +-- @param #number y
 +-- @return #table {ok, inside, name, modal, mode, layer, layerIndex, zOrder, generation, reason}
- 
++
  ---
  -- Register a hardware cursor backed by a texture in the virtual filesystem. Use the result as a widget's `props.cursor`, or pass it to @{#(ui).setCursor} to override all widget cursors.
-@@ -494,3 +520,206 @@
+ -- Registering the same name again replaces the cursor in the current Lua context (MENU or PLAYER), including for existing widgets and overrides.
+@@ -430,3 +520,206 @@
  -- @field #number rotation Optional clockwise rotation in radians (0 by default). The hotspot is specified in the final rotated cursor canvas - rotation does not enlarge that canvas.
  
  return nil

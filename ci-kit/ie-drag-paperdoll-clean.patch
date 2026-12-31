@@ -383,7 +383,7 @@ index 08ab7e7..41b95c0 100644
      protected:
          MWWorld::Ptr addItem(const ItemStack& item, size_t count, bool allowAutoEquip = true) override;
 diff --git a/apps/openmw/mwgui/draganddrop.cpp b/apps/openmw/mwgui/draganddrop.cpp
-index 6e41d47..944ddcc 100644
+index 6e41d47..4b3ef12 100644
 --- a/apps/openmw/mwgui/draganddrop.cpp
 +++ b/apps/openmw/mwgui/draganddrop.cpp
 @@ -1,22 +1,59 @@
@@ -609,7 +609,7 @@ index 6e41d47..944ddcc 100644
      }
  
      void DragAndDrop::update()
-@@ -161,21 +250,95 @@ namespace MWGui
+@@ -161,21 +250,100 @@ namespace MWGui
              return;
          }
  
@@ -631,7 +631,12 @@ index 6e41d47..944ddcc 100644
 +        // Lua held-icon: native DragAndDrop-layer widget follows the
 +        // mouse every frame, visible above vanilla windows (the
 +        // Lua Notification-layer icon renders underneath them).
-+        if (mLuaIconWidget)
++        // Reassert only while the Lua icon is active: finish() and
++        // hideLuaDragIcon() clear mLuaIconActive, so a finished drag
++        // can never resurrect/stranded-follow the icon (P1). Not
++        // gated on mIsOnDragAndDrop: Lua-owned pickup holds the
++        // icon while the engine drag is already idle.
++        if (mLuaIconWidget && mLuaIconActive)
 +        {
 +            const MyGUI::IntPoint mouse = MyGUI::InputManager::getInstance().getMousePosition();
 +            mLuaIconWidget->setPosition(mouse.left, mouse.top);
@@ -710,8 +715,14 @@ index 6e41d47..944ddcc 100644
          // since mSourceView doesn't get updated in drag()
          MWBase::Environment::get().getWindowManager()->getInventoryWindow()->updateItemView();
  
-@@ -186,6 +349,1007 @@ namespace MWGui
+@@ -184,8 +352,1015 @@ namespace MWGui
+             MyGUI::Gui::getInstance().destroyWidget(mDraggedWidget);
+             mDraggedWidget = nullptr;
          }
++        // Native Lua icon lifecycle closes with the drag: without
++        // this, finish() left it visible and onFrame reasserted it
++        // forever (P1 strand). Idempotent when no icon shown.
++        hideLuaDragIcon();
  
          MWBase::Environment::get().getWindowManager()->setDragDrop(false);
 +        mSourceModel = nullptr;
@@ -1200,11 +1211,13 @@ index 6e41d47..944ddcc 100644
 +        const MyGUI::IntPoint mouse = MyGUI::InputManager::getInstance().getMousePosition();
 +        mLuaIconWidget->setPosition(mouse.left, mouse.top);
 +        mLuaIconWidget->setVisible(true);
++        mLuaIconActive = true;
 +        return true;
 +    }
 +
 +    void DragAndDrop::hideLuaDragIcon()
 +    {
++        mLuaIconActive = false;
 +        if (mLuaIconWidget)
 +        {
 +            MyGUI::Gui::getInstance().destroyWidget(mLuaIconWidget);
@@ -1719,7 +1732,7 @@ index 6e41d47..944ddcc 100644
  
  }
 diff --git a/apps/openmw/mwgui/draganddrop.hpp b/apps/openmw/mwgui/draganddrop.hpp
-index 5879d1f..7a5c6b2 100644
+index 5879d1f..da7a13b 100644
 --- a/apps/openmw/mwgui/draganddrop.hpp
 +++ b/apps/openmw/mwgui/draganddrop.hpp
 @@ -5,6 +5,11 @@
@@ -1734,15 +1747,16 @@ index 5879d1f..7a5c6b2 100644
  
  namespace MyGUI
  {
-@@ -22,6 +27,7 @@ namespace MWGui
+@@ -22,6 +27,8 @@ namespace MWGui
      public:
          bool mIsOnDragAndDrop;
          ItemWidget* mDraggedWidget;
 +        ItemWidget* mLuaIconWidget = nullptr;
++        bool mLuaIconActive = false; // onFrame reassert gate; finish()/hide clear it
          ItemModel* mSourceModel;
          ItemView* mSourceView;
          SortFilterItemModel* mSourceSortModel;
-@@ -30,17 +36,145 @@ namespace MWGui
+@@ -30,17 +37,145 @@ namespace MWGui
  
          DragAndDrop();
  

@@ -368,7 +368,7 @@ index 08ab7e7..41b95c0 100644
      protected:
          MWWorld::Ptr addItem(const ItemStack& item, size_t count, bool allowAutoEquip = true) override;
 diff --git a/apps/openmw/mwgui/draganddrop.cpp b/apps/openmw/mwgui/draganddrop.cpp
-index 6e41d47..15fc92e 100644
+index 6e41d47..9655a8c 100644
 --- a/apps/openmw/mwgui/draganddrop.cpp
 +++ b/apps/openmw/mwgui/draganddrop.cpp
 @@ -1,6 +1,14 @@
@@ -386,7 +386,7 @@ index 6e41d47..15fc92e 100644
  
  #include <MyGUI_ControllerManager.h>
  #include <MyGUI_Gui.h>
-@@ -10,7 +18,16 @@
+@@ -10,13 +18,41 @@
  
  #include "../mwworld/class.hpp"
  
@@ -403,7 +403,32 @@ index 6e41d47..15fc92e 100644
  #include "inventorywindow.hpp"
  #include "itemview.hpp"
  #include "sortfilteritemmodel.hpp"
-@@ -28,25 +45,61 @@ namespace MWGui
+ 
+ namespace MWGui
+ {
++    namespace
++    {
++        // Upstream Class has no hasContainerStore: getContainerStore throws
++        // when the class has no store (mwworld/class.hpp). Probe by contract.
++        bool hasContainerStoreForLua(const MWWorld::Ptr& ptr)
++        {
++            if (ptr.isEmpty())
++                return false;
++            try
++            {
++                (void)ptr.getClass().getContainerStore(ptr);
++                return true;
++            }
++            catch (...)
++            {
++                return false;
++            }
++        }
++    }
+ 
+     DragAndDrop::DragAndDrop()
+         : mIsOnDragAndDrop(false)
+@@ -28,25 +64,61 @@ namespace MWGui
      {
      }
  
@@ -472,7 +497,7 @@ index 6e41d47..15fc92e 100644
              ItemModel::ModelIndex newIndex = -1;
              for (size_t i = 0; i < playerModel->getItemCount(); ++i)
              {
-@@ -56,12 +109,20 @@ namespace MWGui
+@@ -56,12 +128,20 @@ namespace MWGui
                      break;
                  }
              }
@@ -496,7 +521,7 @@ index 6e41d47..15fc92e 100644
          }
  
          if (playSound)
-@@ -92,43 +153,51 @@ namespace MWGui
+@@ -92,43 +172,51 @@ namespace MWGui
          MWBase::Environment::get().getWindowManager()->setDragDrop(true);
  
          mIsOnDragAndDrop = true;
@@ -566,7 +591,7 @@ index 6e41d47..15fc92e 100644
      }
  
      void DragAndDrop::update()
-@@ -161,21 +230,86 @@ namespace MWGui
+@@ -161,21 +249,86 @@ namespace MWGui
              return;
          }
  
@@ -658,7 +683,7 @@ index 6e41d47..15fc92e 100644
          // since mSourceView doesn't get updated in drag()
          MWBase::Environment::get().getWindowManager()->getInventoryWindow()->updateItemView();
  
-@@ -186,6 +320,954 @@ namespace MWGui
+@@ -186,6 +339,954 @@ namespace MWGui
          }
  
          MWBase::Environment::get().getWindowManager()->setDragDrop(false);
@@ -844,7 +869,7 @@ index 6e41d47..15fc92e 100644
 +        if (object.isEmpty() || std::this_thread::get_id() != mMainThreadId)
 +            return false;
 +        // Holder must actually hold items; player needs no grant.
-+        if (object == playerPtr() || !object.getClass().hasContainerStore(object))
++        if (object == playerPtr() || !hasContainerStoreForLua(object))
 +            return false;
 +        // World-grant locality: holder must be loaded in the player's cell.
 +        const MWWorld::Ptr player = playerPtr();
@@ -1783,7 +1808,7 @@ index 636d3be..7eac7e8 100644
      protected:
          MWWorld::Ptr addItem(const ItemStack& item, size_t count, bool allowAutoEquip = true) override;
 diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventorywindow.cpp
-index 5553d63..de0681f 100644
+index 5553d63..510aed3 100644
 --- a/apps/openmw/mwgui/inventorywindow.cpp
 +++ b/apps/openmw/mwgui/inventorywindow.cpp
 @@ -1,5 +1,6 @@
@@ -1801,7 +1826,31 @@ index 5553d63..de0681f 100644
  #include "../mwmechanics/npcstats.hpp"
  
  #include "companionwindow.hpp"
-@@ -156,7 +158,14 @@ namespace MWGui
+@@ -49,6 +51,23 @@
+ namespace
+ {
+ 
++    // Upstream Class has no hasContainerStore: getContainerStore throws
++    // when the class has no store (mwworld/class.hpp). Probe by contract.
++    bool hasContainerStoreForLua(const MWWorld::Ptr& ptr)
++    {
++        if (ptr.isEmpty())
++            return false;
++        try
++        {
++            (void)ptr.getClass().getContainerStore(ptr);
++            return true;
++        }
++        catch (...)
++        {
++            return false;
++        }
++    }
++
+     bool isRightHandWeapon(const MWWorld::Ptr& item)
+     {
+         if (item.getClass().getType() != ESM::Weapon::sRecordId)
+@@ -156,7 +175,14 @@ namespace MWGui
          adjustPanes();
      }
  
@@ -1817,7 +1866,7 @@ index 5553d63..de0681f 100644
  
      void InventoryWindow::adjustPanes()
      {
-@@ -190,6 +199,12 @@ namespace MWGui
+@@ -190,6 +216,12 @@ namespace MWGui
          mFilterMagic->setStateSelected(false);
          mFilterMisc->setStateSelected(false);
  
@@ -1830,7 +1879,7 @@ index 5553d63..de0681f 100644
          mPreview->updatePtr(mPtr);
          mPreview->rebuild();
          mPreview->update();
-@@ -205,6 +220,18 @@ namespace MWGui
+@@ -205,6 +237,18 @@ namespace MWGui
  
      void InventoryWindow::clear()
      {
@@ -1849,7 +1898,7 @@ index 5553d63..de0681f 100644
          mPtr = MWWorld::Ptr();
          mTradeModel = nullptr;
          mSortModel = nullptr;
-@@ -292,6 +319,8 @@ namespace MWGui
+@@ -292,6 +336,8 @@ namespace MWGui
          }
  
          const ItemStack& item = mTradeModel->getItem(index);
@@ -1858,7 +1907,7 @@ index 5553d63..de0681f 100644
          const ESM::RefId& sound = item.mBase.getClass().getDownSoundId(item.mBase);
  
          MWWorld::Ptr object = item.mBase;
-@@ -416,12 +445,33 @@ namespace MWGui
+@@ -416,12 +462,33 @@ namespace MWGui
      void InventoryWindow::dragItem(MyGUI::Widget* /*sender*/, std::size_t count)
      {
          ensureSelectedItemUnequipped(static_cast<int>(count));
@@ -1894,7 +1943,7 @@ index 5553d63..de0681f 100644
          ensureSelectedItemUnequipped(static_cast<int>(count));
          mItemTransfer->apply(mTradeModel->getItem(mSelectedItem), count, *mItemView);
          notifyContentChanged();
-@@ -429,6 +479,28 @@ namespace MWGui
+@@ -429,6 +496,28 @@ namespace MWGui
  
      void InventoryWindow::sellItem(MyGUI::Widget* /*sender*/, std::size_t count)
      {
@@ -1923,7 +1972,7 @@ index 5553d63..de0681f 100644
          ensureSelectedItemUnequipped(static_cast<int>(count));
          const ItemStack& item = mTradeModel->getItem(mSelectedItem);
          const ESM::RefId& sound = item.mBase.getClass().getUpSoundId(item.mBase);
-@@ -468,8 +540,10 @@ namespace MWGui
+@@ -468,8 +557,10 @@ namespace MWGui
      {
          const ItemStack& item = mTradeModel->getItem(mSelectedItem);
          ensureSelectedItemUnequipped(static_cast<int>(count));
@@ -1936,7 +1985,7 @@ index 5553d63..de0681f 100644
          notifyContentChanged();
  
          const bool wasEquipped = item.mType == ItemStack::Type_Equipped;
-@@ -702,20 +776,102 @@ namespace MWGui
+@@ -702,20 +793,102 @@ namespace MWGui
          // else: will be updated in open()
      }
  
@@ -1978,13 +2027,10 @@ index 5553d63..de0681f 100644
 +            const bool isBroken = ptr.getClass().hasItemHealth(ptr) && ptr.getCellRef().getCharge() == 0;
 +            const auto [canEquipResult, canEquipMsg] = ptr.getClass().canBeEquipped(ptr, mPtr);
 +            if (isBroken && isWeaponOrArmor)
-             {
--                // Move item to the player's inventory
--                ptr = mDragAndDrop->mSourceModel->moveItem(
--                    mDragAndDrop->mItem, mDragAndDrop->mDraggedCount, mTradeModel);
++            {
 +                MWBase::Environment::get().getWindowManager()->messageBox(canEquipMsg);
 +                return false;
-             }
++            }
 +            if (type == ESM::Ingredient::sRecordId)
 +            {
 +                std::unique_ptr<MWWorld::Action> action = ptr.getClass().use(ptr, false);
@@ -2004,7 +2050,7 @@ index 5553d63..de0681f 100644
 +            mDragAndDrop->mItem.mBase = ptr;
 +            mDragAndDrop->mSourceModel = mTradeModel;
 +        }
-+        const int physicalBefore = ptr.getCellRef().getAbsCount();
++        const unsigned physicalBefore = ptr.getCellRef().getAbsCount();
 +        const GuiMode modeBefore = MWBase::Environment::get().getWindowManager()->getMode();
 +        const std::size_t modeStackBefore
 +            = MWBase::Environment::get().getWindowManager()->getGuiModeStack().size();
@@ -2013,17 +2059,20 @@ index 5553d63..de0681f 100644
 +        // Even if the use path finished the drag, only observable change is
 +        // success: broken/misc use drops to the player backend and finishes
 +        // with no equip/consume/mode change -- that is a refused use.
-+        const int physicalAfter = ptr.getCellRef().getAbsCount();
++        const unsigned physicalAfter = ptr.getCellRef().getAbsCount();
 +        if (consumable)
 +        {
 +            if (mDragAndDrop->mIsOnDragAndDrop && mDragAndDrop->mDraggedCount < countBefore)
 +                return true; // already decremented exactly once by use path
 +            if (physicalAfter < physicalBefore)
-+            {
+             {
+-                // Move item to the player's inventory
+-                ptr = mDragAndDrop->mSourceModel->moveItem(
+-                    mDragAndDrop->mItem, mDragAndDrop->mDraggedCount, mTradeModel);
 +                if (mDragAndDrop->mIsOnDragAndDrop)
 +                    mDragAndDrop->onItemConsumed();
 +                return true;
-+            }
+             }
 +            return false; // failed/vetoed consumable: no phantom decrement
 +        }
 +        const bool equippedAfter
@@ -2048,7 +2097,7 @@ index 5553d63..de0681f 100644
          }
          else
          {
-@@ -792,12 +948,61 @@ namespace MWGui
+@@ -792,12 +965,61 @@ namespace MWGui
  
      void InventoryWindow::setTrading(bool trading)
      {
@@ -2110,7 +2159,7 @@ index 5553d63..de0681f 100644
  
          updateArmorRating();
      }
-@@ -873,7 +1078,7 @@ namespace MWGui
+@@ -873,7 +1095,7 @@ namespace MWGui
              throw std::runtime_error("Added item not found");
  
          if (mDragAndDrop->mIsOnDragAndDrop)
@@ -2119,7 +2168,7 @@ index 5553d63..de0681f 100644
  
          if (MyGUI::InputManager::getInstance().isAltPressed())
          {
-@@ -883,7 +1088,7 @@ namespace MWGui
+@@ -883,7 +1105,7 @@ namespace MWGui
          }
          else
          {
@@ -2128,7 +2177,7 @@ index 5553d63..de0681f 100644
          }
  
          MWBase::Environment::get().getWindowManager()->updateSpellWindow();
-@@ -952,6 +1157,8 @@ namespace MWGui
+@@ -952,6 +1174,8 @@ namespace MWGui
      void InventoryWindow::rebuildAvatar()
      {
          mPreview->rebuild();
@@ -2137,7 +2186,7 @@ index 5553d63..de0681f 100644
      }
  
      void InventoryWindow::onInventoryUpdate(const MWWorld::Ptr& ptr)
-@@ -1126,4 +1333,1086 @@ namespace MWGui
+@@ -1126,4 +1350,1086 @@ namespace MWGui
          mItemView->setActiveControllerWindow(active);
          WindowBase::setActiveControllerWindow(active);
      }
@@ -2326,7 +2375,7 @@ index 5553d63..de0681f 100644
 +                r.mReason = "stale-generation";
 +                return r;
 +            }
-+            if (item.isEmpty() || mPtr.isEmpty() || !mPtr.getClass().hasContainerStore(mPtr))
++            if (item.isEmpty() || mPtr.isEmpty() || !hasContainerStoreForLua(mPtr))
 +            {
 +                r.mReason = "invalid-args";
 +                return r;
@@ -2435,9 +2484,9 @@ index 5553d63..de0681f 100644
 +            r.mMerchantOffer = trade->mCurrentMerchantOffer;
 +            r.mMerchantServices = trade->getMerchantServices();
 +            r.mCapture = mLuaCapture;
-+            if (!mPtr.isEmpty() && mPtr.getClass().hasContainerStore(mPtr))
++            if (!mPtr.isEmpty() && hasContainerStoreForLua(mPtr))
 +                r.mPlayerGold = mPtr.getClass().getContainerStore(mPtr).count(MWWorld::ContainerStore::sGoldId);
-+            if (r.mMerchant.getClass().hasContainerStore(r.mMerchant))
++            if (hasContainerStoreForLua(r.mMerchant))
 +                r.mMerchantGold
 +                    = r.mMerchant.getClass().getContainerStore(r.mMerchant).count(MWWorld::ContainerStore::sGoldId);
 +            for (const ItemStack& stack : mTradeModel->getItemsBorrowedFromUs())
@@ -2456,7 +2505,7 @@ index 5553d63..de0681f 100644
 +            auto addLines = [&r](const MWWorld::Ptr& owner, bool playerOwned,
 +                                const std::vector<std::pair<MWWorld::Ptr, std::size_t>>& borrowed,
 +                                int services) {
-+                if (owner.isEmpty() || !owner.getClass().hasContainerStore(owner))
++                if (owner.isEmpty() || !hasContainerStoreForLua(owner))
 +                    return;
 +                MWWorld::ContainerStore& store = owner.getClass().getContainerStore(owner);
 +                for (auto it = store.begin(); it != store.end(); ++it)
@@ -2465,7 +2514,7 @@ index 5553d63..de0681f 100644
 +                    line.mItem = *it;
 +                    line.mPlayerOwned = playerOwned;
 +                    const std::size_t physical
-+                        = static_cast<std::size_t>(std::max(0, it->getCellRef().getAbsCount()));
++                        = static_cast<std::size_t>(std::max(0u, it->getCellRef().getAbsCount()));
 +                    for (const auto& entry : borrowed)
 +                        if (entry.first == *it)
 +                            line.mOffered = entry.second;
@@ -2491,7 +2540,7 @@ index 5553d63..de0681f 100644
 +    {
 +        bool itemInActorStore(const MWWorld::Ptr& actor, const MWWorld::Ptr& item)
 +        {
-+            if (actor.isEmpty() || item.isEmpty() || !actor.getClass().hasContainerStore(actor))
++            if (actor.isEmpty() || item.isEmpty() || !hasContainerStoreForLua(actor))
 +                return false;
 +            MWWorld::ContainerStore& store = actor.getClass().getContainerStore(actor);
 +            for (auto it = store.begin(); it != store.end(); ++it)
@@ -2548,7 +2597,7 @@ index 5553d63..de0681f 100644
 +            }
 +            const bool equippedBefore = player.getClass().hasInventoryStore(player)
 +                && player.getClass().getInventoryStore(player).isEquipped(item);
-+            r.mCountBefore = static_cast<std::size_t>(std::max(0, item.getCellRef().getAbsCount()));
++            r.mCountBefore = static_cast<std::size_t>(std::max(0u, item.getCellRef().getAbsCount()));
 +            const GuiMode modeBefore = mode;
 +            const std::size_t stackBefore
 +                = MWBase::Environment::get().getWindowManager()->getGuiModeStack().size();
@@ -2556,7 +2605,7 @@ index 5553d63..de0681f 100644
 +            const bool scriptSkip = !script.empty()
 +                && item.getRefData().getLocals().getIntVar(script, "pcskipequip") == 1;
 +            MWBase::Environment::get().getLuaManager()->useItem(item, player, false);
-+            r.mCountAfter = static_cast<std::size_t>(std::max(0, item.getCellRef().getAbsCount()));
++            r.mCountAfter = static_cast<std::size_t>(std::max(0u, item.getCellRef().getAbsCount()));
 +            r.mEquipped = player.getClass().hasInventoryStore(player)
 +                && player.getClass().getInventoryStore(player).isEquipped(item);
 +            const bool modeChanged = MWBase::Environment::get().getWindowManager()->getMode() != modeBefore
@@ -2628,7 +2677,7 @@ index 5553d63..de0681f 100644
 +                return r;
 +            }
 +            r.mCountBefore = r.mCountAfter
-+                = static_cast<std::size_t>(std::max(0, item.getCellRef().getAbsCount()));
++                = static_cast<std::size_t>(std::max(0u, item.getCellRef().getAbsCount()));
 +            r.mEquipped = actor.getClass().getInventoryStore(actor).isEquipped(item);
 +            const auto [slots, canStack] = item.getClass().getEquipmentSlots(item);
 +            if (slots.empty())
@@ -2720,7 +2769,7 @@ index 5553d63..de0681f 100644
 +                    break;
 +                }
 +            r.mEquipped = store.isEquipped(item);
-+            r.mCountAfter = static_cast<std::size_t>(std::max(0, item.getCellRef().getAbsCount()));
++            r.mCountAfter = static_cast<std::size_t>(std::max(0u, item.getCellRef().getAbsCount()));
 +            r.mOk = r.mEquipped;
 +            r.mAction = r.mOk ? "equipped" : "refused";
 +            r.mReason = r.mOk ? "" : "equip-refused";
@@ -2972,7 +3021,7 @@ index 5553d63..de0681f 100644
 +                    return r;
 +                }
 +                if (delta > 0 && tracked + static_cast<std::size_t>(delta)
-+                        > static_cast<std::size_t>(std::max(0, item.getCellRef().getAbsCount())))
++                        > static_cast<std::size_t>(std::max(0u, item.getCellRef().getAbsCount())))
 +                {
 +                    r.mReason = "count";
 +                    r.mBorrowed = tracked;
@@ -3143,7 +3192,7 @@ index 5553d63..de0681f 100644
 +            }
 +            r.mScripted = !item.getClass().getScript(item).empty();
 +            r.mCountBefore = r.mCountAfter
-+                = static_cast<std::size_t>(std::max(0, item.getCellRef().getAbsCount()));
++                = static_cast<std::size_t>(std::max(0u, item.getCellRef().getAbsCount()));
 +            r.mOk = true;
 +            r.mAction = "used";
 +            return r;
@@ -3548,10 +3597,19 @@ index 856f335..c206a87 100644
      private:
          void borrowImpl(const ItemStack& item, std::vector<ItemStack>& out);
 diff --git a/apps/openmw/mwgui/tradewindow.hpp b/apps/openmw/mwgui/tradewindow.hpp
-index 3322f4c..04dcf66 100644
+index 3322f4c..2709d07 100644
 --- a/apps/openmw/mwgui/tradewindow.hpp
 +++ b/apps/openmw/mwgui/tradewindow.hpp
-@@ -26,6 +26,7 @@ namespace MWGui
+@@ -1,6 +1,8 @@
+ #ifndef MWGUI_TRADEWINDOW_H
+ #define MWGUI_TRADEWINDOW_H
+ 
++#include <MyGUI_Button.h>
++
+ #include "referenceinterface.hpp"
+ #include "windowbase.hpp"
+ 
+@@ -26,6 +28,7 @@ namespace MWGui
          TradeWindow();
  
          void setPtr(const MWWorld::Ptr& actor) override;
@@ -3559,7 +3617,7 @@ index 3322f4c..04dcf66 100644
  
          void onClose() override;
          void onFrame(float dt) override;
-@@ -45,6 +46,15 @@ namespace MWGui
+@@ -45,6 +48,15 @@ namespace MWGui
          EventHandle_TradeDone eventTradeDone;
  
          std::string_view getWindowIdForLua() const override { return "Trade"; }
@@ -3924,7 +3982,7 @@ index 10b9400..7e1943d 100644
          InventoryTabsOverlay* mInventoryTabsOverlay;
  
 diff --git a/apps/openmw/mwlua/uibindings.cpp b/apps/openmw/mwlua/uibindings.cpp
-index ca23f4c..7b99a46 100644
+index ca23f4c..ff2861f 100644
 --- a/apps/openmw/mwlua/uibindings.cpp
 +++ b/apps/openmw/mwlua/uibindings.cpp
 @@ -1,5 +1,8 @@
@@ -5342,7 +5400,7 @@ index ca23f4c..7b99a46 100644
 +                if (!item.has_value() || !from.has_value() || !to.has_value())
 +                    throw std::logic_error("transferItems: item/from/to expected");
 +                const double n = count.value_or(
-+                    static_cast<double>(std::max(0, item->ptr().getCellRef().getAbsCount())));
++                    static_cast<double>(std::max(0u, item->ptr().getCellRef().getAbsCount())));
 +                if (n < 1 || n > 2147483647.0 || n != std::floor(n))
 +                    throw std::logic_error("transferItems: count positive integer expected");
 +                entries.push_back({ item->ptr(), from->ptr(), to->ptr(), static_cast<std::size_t>(n) });

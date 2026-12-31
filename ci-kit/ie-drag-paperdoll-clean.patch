@@ -3773,7 +3773,7 @@ index 3322f4c..2709d07 100644
          bool onControllerButtonEvent(const SDL_ControllerButtonEvent& arg) override;
          void setActiveControllerWindow(bool active) override;
 diff --git a/apps/openmw/mwgui/windowmanagerimp.cpp b/apps/openmw/mwgui/windowmanagerimp.cpp
-index 2c27ece..e748fd9 100644
+index 2c27ece..80df586 100644
 --- a/apps/openmw/mwgui/windowmanagerimp.cpp
 +++ b/apps/openmw/mwgui/windowmanagerimp.cpp
 @@ -190,6 +190,7 @@ namespace MWGui
@@ -3849,7 +3849,7 @@ index 2c27ece..e748fd9 100644
          mKeyboardNavigation->restoreFocus(mode);
  
          updateVisible();
-@@ -1474,6 +1510,32 @@ namespace MWGui
+@@ -1474,6 +1510,39 @@ namespace MWGui
          }
      }
  
@@ -3860,19 +3860,26 @@ index 2c27ece..e748fd9 100644
 +        MyGUI::IntSize& layoutSize = scroll ? mScrollLayoutSize : mBookLayoutSize;
 +        if (!window || !window->mMainWidget)
 +            return;
-+        if (layoutSize.width <= 0 || layoutSize.height <= 0)
-+            layoutSize = window->mMainWidget->getSize();
++        // Jack run 53005483116: books openable but too large still.
++        // Prior fit capped at 100% view-8px and captured layoutSize
++        // once, so a first-open/GUI-scale change left a stale size
++        // and a full-screen book with Take/Close at the edge.
++        // Recapture the larger of current size and stored layout
++        // every open (never shrink the remembered layout), then
++        // cap to 90% of BOTH view width and height, centred.
++        const MyGUI::IntSize currentSize = window->mMainWidget->getSize();
++        if (currentSize.width > layoutSize.width)
++            layoutSize.width = currentSize.width;
++        if (currentSize.height > layoutSize.height)
++            layoutSize.height = currentSize.height;
 +        if (layoutSize.width <= 0 || layoutSize.height <= 0)
 +            return;
 +        const MyGUI::IntSize viewSize = MyGUI::RenderManager::getInstance().getViewSize();
 +        if (viewSize.width <= 0 || viewSize.height <= 0)
 +            return;
-+        // Scale down only, never up; 8px margin so Take/Close row is
-+        // fully on-screen. Children keep their MyGUI alignments
-+        // (bottom-anchored buttons move with the resized main widget).
 +        const float scale = std::min({ 1.f,
-+            static_cast<float>(viewSize.width - 8) / static_cast<float>(layoutSize.width),
-+            static_cast<float>(viewSize.height - 8) / static_cast<float>(layoutSize.height) });
++            static_cast<float>(viewSize.width) * 0.90f / static_cast<float>(layoutSize.width),
++            static_cast<float>(viewSize.height) * 0.90f / static_cast<float>(layoutSize.height) });
 +        const int width = std::max(1, static_cast<int>(layoutSize.width * scale));
 +        const int height = std::max(1, static_cast<int>(layoutSize.height * scale));
 +        window->mMainWidget->setCoord((viewSize.width - width) / 2, (viewSize.height - height) / 2,
@@ -3882,7 +3889,7 @@ index 2c27ece..e748fd9 100644
      void WindowManager::setCullMask(uint32_t mask)
      {
          mViewer->getCamera()->setCullMask(mask);
-@@ -1493,7 +1555,8 @@ namespace MWGui
+@@ -1493,7 +1562,8 @@ namespace MWGui
      {
          if (mDragAndDrop && mDragAndDrop->mIsOnDragAndDrop)
          {
@@ -3892,7 +3899,7 @@ index 2c27ece..e748fd9 100644
          }
  
          if (!mGuiModes.empty())
-@@ -1548,6 +1611,10 @@ namespace MWGui
+@@ -1548,6 +1618,10 @@ namespace MWGui
              return;
          }
  
@@ -3903,7 +3910,7 @@ index 2c27ece..e748fd9 100644
          std::vector<GuiMode>::iterator it = mGuiModes.begin();
          while (it != mGuiModes.end())
          {
-@@ -1667,6 +1734,169 @@ namespace MWGui
+@@ -1667,6 +1741,169 @@ namespace MWGui
      {
          return mGuiModeStates[mode].mWindows;
      }
@@ -4073,7 +4080,7 @@ index 2c27ece..e748fd9 100644
      MWGui::InventoryWindow* WindowManager::getInventoryWindow()
      {
          return mInventoryWindow;
-@@ -2057,6 +2287,11 @@ namespace MWGui
+@@ -2057,6 +2294,11 @@ namespace MWGui
  
      void WindowManager::clear()
      {
@@ -4085,7 +4092,7 @@ index 2c27ece..e748fd9 100644
          mPlayerBounty = -1;
  
          for (const auto& window : mWindows)
-@@ -2812,3 +3047,24 @@ namespace MWGui
+@@ -2812,3 +3054,24 @@ namespace MWGui
              window->onInventoryUpdate(ptr);
      }
  }
@@ -4153,7 +4160,7 @@ index 10b9400..eb4288b 100644
          InventoryTabsOverlay* mInventoryTabsOverlay;
  
 diff --git a/apps/openmw/mwlua/uibindings.cpp b/apps/openmw/mwlua/uibindings.cpp
-index ca23f4c..0e80f6c 100644
+index ca23f4c..5d84a33 100644
 --- a/apps/openmw/mwlua/uibindings.cpp
 +++ b/apps/openmw/mwlua/uibindings.cpp
 @@ -1,5 +1,8 @@
@@ -4263,7 +4270,7 @@ index ca23f4c..0e80f6c 100644
          api["setCursorVisible"] = [luaManager = context.mLuaManager](bool visible) {
              luaManager->addAction(
                  [visible] { MWBase::Environment::get().getWindowManager()->setCursorVisible(visible); });
-@@ -473,6 +553,2154 @@ namespace MWLua
+@@ -473,6 +553,2165 @@ namespace MWLua
          // TODO
          // api["_showMouseCursor"] = [](bool) {};
  
@@ -4964,7 +4971,18 @@ index ca23f4c..0e80f6c 100644
 +                    { "equip", 1 }, { "preview", 1 }, { "clickCapture", 1 },
 +                    { "cursorPositionUi", 1 }, { "dragIcon", 1 },
 +                    { "quickKeys", 1 }, { "serviceSurfaces", 1 },
-+                    { "companionProfit", 1 } }));
++                    { "companionProfit", 1 },
++                    // Feature-complete setup (Jack: no more engine
++                    // builds for known needs): every planned
++                    // Lua feature detects its hook here.
++                    { "heldFirstSwap", 1 }, { "headerSortPress", 1 },
++                    { "bookFit90", 1 }, { "hotbarUseEquip", 1 },
++                    { "outfitsEquipItems", 1 }, { "bagsTransfer", 1 },
++                    { "shopsBarterSession", 1 }, { "banksTransfer", 1 },
++                    { "craftingCheckTransfer", 1 },
++                    { "borrowAdjust", 1 }, { "dollRect", 1 },
++                    { "paperdollPreview", 1 },
++                    { "mannequinPreview", 1 } }));
 +        api["SURFACE"] = LuaUtil::makeStrictReadOnly(
 +            LuaUtil::tableFromPairs<std::string, std::string>(lua,
 +                { { "Inventory", "Inventory" }, { "Stats", "Stats" }, { "Map", "Map" },

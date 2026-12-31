@@ -368,21 +368,25 @@ index 08ab7e7..41b95c0 100644
      protected:
          MWWorld::Ptr addItem(const ItemStack& item, size_t count, bool allowAutoEquip = true) override;
 diff --git a/apps/openmw/mwgui/draganddrop.cpp b/apps/openmw/mwgui/draganddrop.cpp
-index 6e41d47..46415d9 100644
+index 6e41d47..15fc92e 100644
 --- a/apps/openmw/mwgui/draganddrop.cpp
 +++ b/apps/openmw/mwgui/draganddrop.cpp
-@@ -1,6 +1,10 @@
+@@ -1,6 +1,14 @@
  #include "draganddrop.hpp"
  
  #include <algorithm>
 +#include <chrono>
 +#include <cstdint>
 +#include <limits>
++#include <cmath>
 +#include <random>
++#include <stdexcept>
++
++#include <components/esm3/loadcont.hpp>
  
  #include <MyGUI_ControllerManager.h>
  #include <MyGUI_Gui.h>
-@@ -10,6 +14,14 @@
+@@ -10,7 +18,16 @@
  
  #include "../mwworld/class.hpp"
  
@@ -395,9 +399,11 @@ index 6e41d47..46415d9 100644
 +#include "companionitemmodel.hpp"
 +#include "containeritemmodel.hpp"
  #include "controllers.hpp"
++#include "hud.hpp"
  #include "inventorywindow.hpp"
  #include "itemview.hpp"
-@@ -28,25 +40,61 @@ namespace MWGui
+ #include "sortfilteritemmodel.hpp"
+@@ -28,25 +45,61 @@ namespace MWGui
      {
      }
  
@@ -466,7 +472,7 @@ index 6e41d47..46415d9 100644
              ItemModel::ModelIndex newIndex = -1;
              for (size_t i = 0; i < playerModel->getItemCount(); ++i)
              {
-@@ -56,12 +104,20 @@ namespace MWGui
+@@ -56,12 +109,20 @@ namespace MWGui
                      break;
                  }
              }
@@ -490,7 +496,7 @@ index 6e41d47..46415d9 100644
          }
  
          if (playSound)
-@@ -92,43 +148,51 @@ namespace MWGui
+@@ -92,43 +153,51 @@ namespace MWGui
          MWBase::Environment::get().getWindowManager()->setDragDrop(true);
  
          mIsOnDragAndDrop = true;
@@ -560,7 +566,7 @@ index 6e41d47..46415d9 100644
      }
  
      void DragAndDrop::update()
-@@ -161,21 +225,86 @@ namespace MWGui
+@@ -161,21 +230,86 @@ namespace MWGui
              return;
          }
  
@@ -652,7 +658,7 @@ index 6e41d47..46415d9 100644
          // since mSourceView doesn't get updated in drag()
          MWBase::Environment::get().getWindowManager()->getInventoryWindow()->updateItemView();
  
-@@ -186,6 +315,954 @@ namespace MWGui
+@@ -186,6 +320,954 @@ namespace MWGui
          }
  
          MWBase::Environment::get().getWindowManager()->setDragDrop(false);
@@ -3219,14 +3225,16 @@ index 5553d63..de0681f 100644
 +
  }
 diff --git a/apps/openmw/mwgui/inventorywindow.hpp b/apps/openmw/mwgui/inventorywindow.hpp
-index c4c9ce2..93554e5 100644
+index c4c9ce2..90d1ac9 100644
 --- a/apps/openmw/mwgui/inventorywindow.hpp
 +++ b/apps/openmw/mwgui/inventorywindow.hpp
-@@ -10,13 +10,23 @@
+@@ -10,13 +10,25 @@
  
  #include <osg/Vec2i>
  
++#include <cstddef>
 +#include <cstdint>
++#include <utility>
  #include <memory>
 +#include <string>
 +#include <thread>
@@ -3246,7 +3254,7 @@ index c4c9ce2..93554e5 100644
  namespace MWGui
  {
      namespace Widgets
-@@ -44,11 +54,154 @@ namespace MWGui
+@@ -44,11 +56,154 @@ namespace MWGui
          /// start trading, disables item drag&drop
          void setTrading(bool trading);
  
@@ -3401,7 +3409,7 @@ index c4c9ce2..93554e5 100644
  
          void rebuildAvatar();
  
-@@ -113,11 +266,38 @@ namespace MWGui
+@@ -113,11 +268,38 @@ namespace MWGui
          int mLastXSize;
          int mLastYSize;
  
@@ -3441,7 +3449,7 @@ index c4c9ce2..93554e5 100644
  
          void toggleMaximized();
  
-@@ -146,6 +326,9 @@ namespace MWGui
+@@ -146,6 +328,9 @@ namespace MWGui
          void onFilterChanged(MyGUI::Widget* sender);
          void onNameFilterChanged(MyGUI::EditBox* sender);
          void onAvatarClicked(MyGUI::Widget* sender);
@@ -3568,7 +3576,7 @@ index 3322f4c..04dcf66 100644
          bool onControllerButtonEvent(const SDL_ControllerButtonEvent& arg) override;
          void setActiveControllerWindow(bool active) override;
 diff --git a/apps/openmw/mwgui/windowmanagerimp.cpp b/apps/openmw/mwgui/windowmanagerimp.cpp
-index 2c27ece..c4b36b4 100644
+index 2c27ece..958ced3 100644
 --- a/apps/openmw/mwgui/windowmanagerimp.cpp
 +++ b/apps/openmw/mwgui/windowmanagerimp.cpp
 @@ -190,6 +190,7 @@ namespace MWGui
@@ -3698,7 +3706,7 @@ index 2c27ece..c4b36b4 100644
          std::vector<GuiMode>::iterator it = mGuiModes.begin();
          while (it != mGuiModes.end())
          {
-@@ -1667,6 +1734,146 @@ namespace MWGui
+@@ -1667,6 +1734,147 @@ namespace MWGui
      {
          return mGuiModeStates[mode].mWindows;
      }
@@ -3765,7 +3773,8 @@ index 2c27ece..c4b36b4 100644
 +        add("count", mCountDialog); add("confirmation", mConfirmationDialog);
 +        add("settings", mSettingsWindow); add("console", mConsole);
 +        add("quickkeys", mQuickKeysMenu); add("wait", mWaitDialog);
-+        add("SoulGemDialog", mSoulgemDialog.get()); add("DebugWindow", mDebugWindow);
++        // SoulgemDialog is not WindowBase-derived (no widget); registry-only.
++        add("DebugWindow", mDebugWindow);
 +        add("PostProcessorHud", mPostProcessorHud); add("jail", mJailScreen);
 +        add("ControllerButtons", mControllerButtonsOverlay);
 +        add("InventoryTabs", mInventoryTabsOverlay);
@@ -3845,7 +3854,7 @@ index 2c27ece..c4b36b4 100644
      MWGui::InventoryWindow* WindowManager::getInventoryWindow()
      {
          return mInventoryWindow;
-@@ -2057,6 +2264,11 @@ namespace MWGui
+@@ -2057,6 +2265,11 @@ namespace MWGui
  
      void WindowManager::clear()
      {
@@ -3857,7 +3866,7 @@ index 2c27ece..c4b36b4 100644
          mPlayerBounty = -1;
  
          for (const auto& window : mWindows)
-@@ -2812,3 +3024,15 @@ namespace MWGui
+@@ -2812,3 +3025,15 @@ namespace MWGui
              window->onInventoryUpdate(ptr);
      }
  }
@@ -3915,7 +3924,7 @@ index 10b9400..7e1943d 100644
          InventoryTabsOverlay* mInventoryTabsOverlay;
  
 diff --git a/apps/openmw/mwlua/uibindings.cpp b/apps/openmw/mwlua/uibindings.cpp
-index ca23f4c..a341980 100644
+index ca23f4c..7b99a46 100644
 --- a/apps/openmw/mwlua/uibindings.cpp
 +++ b/apps/openmw/mwlua/uibindings.cpp
 @@ -1,5 +1,8 @@
@@ -3936,16 +3945,17 @@ index ca23f4c..a341980 100644
  #include <numbers>
  
  #include "context.hpp"
-@@ -29,6 +34,8 @@
+@@ -29,6 +34,9 @@
  #include "../mwbase/inputmanager.hpp"
  #include "../mwbase/statemanager.hpp"
  #include "../mwbase/windowmanager.hpp"
++#include "../mwbase/world.hpp"
 +#include "../mwgui/draganddrop.hpp"
 +#include "../mwgui/inventorywindow.hpp"
  
  #include <format>
  
-@@ -473,6 +480,1998 @@ namespace MWLua
+@@ -473,6 +481,1998 @@ namespace MWLua
          // TODO
          // api["_showMouseCursor"] = [](bool) {};
  
@@ -5091,8 +5101,8 @@ index ca23f4c..a341980 100644
 +                {
 +                    try
 +                    {
-+                        sol::state_view lua(callback.lua_state());
-+                        sol::table res(lua, sol::create);
++                        sol::state_view callbackLua(callback.lua_state());
++                        sol::table res(callbackLua, sol::create);
 +                        res["requestId"] = static_cast<double>(id);
 +                        res["ok"] = result.mOk;
 +                        if (!result.mReason.empty())

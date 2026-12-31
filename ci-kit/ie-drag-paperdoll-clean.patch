@@ -1,21 +1,20 @@
 diff --git a/CHANGELOG.md b/CHANGELOG.md
-index e1c614d..2a951b2 100644
 --- a/CHANGELOG.md
 +++ b/CHANGELOG.md
-@@ -1,6 +1,8 @@
+@@ -1,5 +1,9 @@
  0.52.0
  ------
- 
-+    Feature: Lua UI drag bridge (getDraggedItem/startDrag/completeDrag/cancelDrag, mandatory generation, opened-object legitimacy) and character preview (getCharacterPreview/activateCharacterPreview); downstream API revision 171 (feature-detect, do not assume upstream numbering); vanilla-inventory capture (setVanillaInventoryCapture/pollVanillaInventoryClick: barter sell + container/companion Alt-transfer clicks queue for Lua, no engine borrow/drop) and book/scroll fit-to-screen (Take/Close on-screen); vanilla window rects (getVanillaWindowRects/isPointerOverVanillaWindow: exact all-GuiMode + modal geometry for Lua pointer exclusion) and character preview rect (getCharacterPreviewRect)
 +
++    Feature: Lua exhaustive API-only successor revision 172 (vanilla sort/search/filter, map fog/visited/markers, journal/dialogue/service/count/controller/HUD/window state, equipped drag opt-in, world weather/actor info; defaults vanilla)
++
++    Feature: Lua UI drag bridge (getDraggedItem/startDrag/completeDrag/cancelDrag, mandatory generation, opened-object legitimacy) and character preview (getCharacterPreview/activateCharacterPreview); downstream API revision 171 (feature-detect, do not assume upstream numbering); vanilla-inventory capture (setVanillaInventoryCapture/pollVanillaInventoryClick: barter sell + container/companion Alt-transfer clicks queue for Lua, no engine borrow/drop) and book/scroll fit-to-screen (Take/Close on-screen); vanilla window rects (getVanillaWindowRects/isPointerOverVanillaWindow: exact all-GuiMode + modal geometry for Lua pointer exclusion) and character preview rect (getCharacterPreviewRect)
+ 
      Bug #2633: Problems with water and transparent objects
      Bug #2708: Launcher: the position of disabled content files is not saved
-     Bug #4749: Refraction in the water shader causes artifacts
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index e7dd12c..aef3d87 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -57,6 +57,13 @@ option(BUILD_OPENCS_TESTS       "Build OpenMW Construction Set tests" OFF)
+@@ -57,6 +57,13 @@
  option(BUILD_OPENMW_TESTS       "Build OpenMW tests" OFF)
  option(PRECOMPILE_HEADERS_WITH_MSVC "Precompile most common used headers with MSVC (alternative to ccache)" ON)
  
@@ -29,16 +28,16 @@ index e7dd12c..aef3d87 100644
  set(OpenGL_GL_PREFERENCE LEGACY)  # Use LEGACY as we use GL2; GLNVD is for GL3 and up.
  
  if (BUILD_LAUNCHER OR BUILD_OPENCS OR BUILD_WIZARD OR BUILD_OPENCS_TESTS)
-@@ -92,7 +99,7 @@ message(STATUS "Configuring OpenMW...")
+@@ -92,7 +99,7 @@
  set(OPENMW_VERSION_MAJOR 0)
  set(OPENMW_VERSION_MINOR 52)
  set(OPENMW_VERSION_RELEASE 0)
 -set(OPENMW_LUA_API_REVISION 167)
-+set(OPENMW_LUA_API_REVISION 171) # downstream: 168 drag bridge, 169 character preview, 170 vanilla-inventory capture + book/scroll fit, 171 vanilla window rects + character preview rect
++set(OPENMW_LUA_API_REVISION 172) # downstream: 168 drag bridge, 169 character preview, 170 vanilla-inventory capture + book/scroll fit, 171 vanilla window rects + character preview rect, 172 exhaustive API-only successor (vanilla filter, map/journal/dialogue/service/count/controller/HUD/window/world state, equipped drag)
  set(OPENMW_POSTPROCESSING_API_REVISION 5)
  
  set(OPENMW_VERSION_COMMITHASH "")
-@@ -786,6 +793,13 @@ endif()
+@@ -786,6 +793,13 @@
  if (BUILD_COMPONENTS_TESTS)
      add_subdirectory(apps/components_tests)
  endif()
@@ -52,25 +51,32 @@ index e7dd12c..aef3d87 100644
  
  if (BUILD_BENCHMARKS)
      add_subdirectory(apps/benchmarks)
-@@ -806,6 +820,13 @@ endif()
+@@ -805,6 +819,13 @@
+ 
  if (BUILD_OPENMW_TESTS)
      add_subdirectory(apps/openmw_tests)
- endif()
++endif()
 +if (BUILD_OPENMW_TESTS)
 +    if (NOT TARGET openmw-tests)
 +        message(FATAL_ERROR "BUILD_OPENMW_TESTS=ON but target openmw-tests missing; refusing zero-test ctest")
 +    endif()
 +    add_test(NAME openmw-tests COMMAND openmw-tests
 +             WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
-+endif()
+ endif()
  
  if (WIN32)
-     if (MSVC)
 diff --git a/apps/openmw/mwbase/windowmanager.hpp b/apps/openmw/mwbase/windowmanager.hpp
-index 4c1caea..6a5bd61 100644
 --- a/apps/openmw/mwbase/windowmanager.hpp
 +++ b/apps/openmw/mwbase/windowmanager.hpp
-@@ -12,6 +12,7 @@
+@@ -2,6 +2,7 @@
+ #define GAME_MWBASE_WINDOWMANAGER_H
+ 
+ #include <cstdint>
++#include <functional>
+ #include <filesystem>
+ #include <map>
+ #include <memory>
+@@ -12,6 +13,7 @@
  #include <MyGUI_KeyCode.h>
  
  #include "../mwgui/mode.hpp"
@@ -78,7 +84,7 @@ index 4c1caea..6a5bd61 100644
  
  #include <components/sdlutil/events.hpp>
  
-@@ -59,6 +60,7 @@ namespace MWWorld
+@@ -59,6 +61,7 @@
  
  namespace MWGui
  {
@@ -86,7 +92,7 @@ index 4c1caea..6a5bd61 100644
      class Layout;
  
      class Console;
-@@ -156,6 +158,49 @@ namespace MWBase
+@@ -156,6 +159,105 @@
  
          /// \todo investigate, if we really need to expose every single lousy UI element to the outside world
          virtual MWGui::InventoryWindow* getInventoryWindow() = 0;
@@ -128,6 +134,62 @@ index 4c1caea..6a5bd61 100644
 +            std::string mKind = "vanilla"; // vanilla|lua|hud|system
 +        };
 +        virtual std::vector<VanillaWindowRect> getVanillaWindowRectsForLua() { return {}; }
++        // Exhaustive API-only successor (opt-in; no call = vanilla).
++        // Vanilla sort/search/filter: only fields with mHas* set are
++        // applied, via the evidenced SortFilterItemModel setters.
++        // No getters exist upstream in the subset, so the result
++        // echoes applied values + visible item count only.
++        struct VanillaItemFilter
++        {
++            std::string mWindow; // inventory|container|companion|trade
++            bool mHasCategory = false;
++            int mCategory = 255;
++            bool mHasFilter = false;
++            int mFilter = 0;
++            bool mHasNameFilter = false;
++            std::string mNameFilter;
++            bool mHasEffectFilter = false;
++            std::string mEffectFilter;
++            bool mHasApparatusType = false;
++            std::int32_t mApparatusType = 0;
++            bool mHasSortByType = false;
++            bool mSortByType = false;
++        };
++        struct VanillaItemFilterResult
++        {
++            bool mOk = false;
++            std::string mReason = "not-implemented";
++            int mItemCount = -1;
++        };
++        virtual VanillaItemFilterResult setVanillaItemFilterForLua(const VanillaItemFilter&)
++        {
++            return {};
++        }
++        // Custom map markers: count/clear only. Marker fields/notes/
++        // quest pins are blocked (mapwindow/CustomMarker absent).
++        virtual std::size_t getCustomMarkerCountForLua() const { return 0; }
++        virtual void clearCustomMarkersForLua() {}
++        // Pinned state for inventory|stats|map|magic only.
++        virtual bool setWindowPinnedForLua(std::string_view, bool, bool& found)
++        {
++            found = false;
++            return false;
++        }
++        virtual bool getWindowPinnedForLua(std::string_view, bool& found) const
++        {
++            found = false;
++            return false;
++        }
++        // Vanilla count dialog with Lua callback. Refuses while the
++        // dialog is already visible so a pending vanilla count
++        // action is never stolen. Cancel has no evidenced event:
++        // callback fires on OK only.
++        virtual bool openCountDialogForLua(const std::string&, const std::string&, int,
++            std::function<void(std::size_t)>, std::string& reason)
++        {
++            reason = "not-implemented";
++            return false;
++        }
 +        // Non-pure defaults keep existing mocks/test doubles instantiable.
 +        virtual MWGui::DragAndDrop* getDragAndDrop() { return nullptr; }
 +        virtual MWWorld::Ptr getOpenContainerObject() const { return MWWorld::Ptr(); }
@@ -137,10 +199,9 @@ index 4c1caea..6a5bd61 100644
          virtual MWGui::ConfirmationDialog* getConfirmationDialog() = 0;
          virtual MWGui::TradeWindow* getTradeWindow() = 0;
 diff --git a/apps/openmw/mwgui/companionitemmodel.cpp b/apps/openmw/mwgui/companionitemmodel.cpp
-index c438dbb..1130b88 100644
 --- a/apps/openmw/mwgui/companionitemmodel.cpp
 +++ b/apps/openmw/mwgui/companionitemmodel.cpp
-@@ -2,19 +2,30 @@
+@@ -2,18 +2,29 @@
  
  #include "../mwworld/class.hpp"
  
@@ -166,16 +227,15 @@ index c438dbb..1130b88 100644
 +                static_cast<std::int64_t>(std::numeric_limits<int>::max()));
 +            actor.getRefData().getLocals().setVarByInt(script, "minimumprofit", static_cast<int>(clamped));
          }
-     }
++    }
 +    std::int64_t itemValue(const MWGui::ItemStack& item, size_t count)
 +    {
 +        return static_cast<std::int64_t>(item.mBase.getClass().getValue(item.mBase))
 +            * static_cast<std::int64_t>(count);
-+    }
+     }
  
  }
- 
-@@ -27,26 +38,25 @@ namespace MWGui
+@@ -27,26 +38,25 @@
  
      MWWorld::Ptr CompanionItemModel::addItem(const ItemStack& item, size_t count, bool allowAutoEquip)
      {
@@ -213,10 +273,9 @@ index c438dbb..1130b88 100644
  
      bool CompanionItemModel::hasProfit(const MWWorld::Ptr& actor)
 diff --git a/apps/openmw/mwgui/companionwindow.cpp b/apps/openmw/mwgui/companionwindow.cpp
-index 456a0a4..5750d06 100644
 --- a/apps/openmw/mwgui/companionwindow.cpp
 +++ b/apps/openmw/mwgui/companionwindow.cpp
-@@ -70,6 +70,12 @@ namespace MWGui
+@@ -70,6 +70,12 @@
          mControllerButtons.mL2 = "#{Interface:Inventory}";
      }
  
@@ -229,7 +288,7 @@ index 456a0a4..5750d06 100644
      void CompanionWindow::onItemSelected(int index)
      {
          if (mDragAndDrop->mIsOnDragAndDrop)
-@@ -122,12 +128,27 @@ namespace MWGui
+@@ -122,12 +128,27 @@
  
      void CompanionWindow::dragItem(MyGUI::Widget* /*sender*/, std::size_t count)
      {
@@ -259,7 +318,7 @@ index 456a0a4..5750d06 100644
      }
  
      void CompanionWindow::onBackgroundSelected()
-@@ -192,6 +213,9 @@ namespace MWGui
+@@ -192,6 +213,9 @@
  
      bool CompanionWindow::exit()
      {
@@ -270,7 +329,6 @@ index 456a0a4..5750d06 100644
          {
              std::vector<std::string> buttons;
 diff --git a/apps/openmw/mwgui/companionwindow.hpp b/apps/openmw/mwgui/companionwindow.hpp
-index 183ea20..fa7ed9a 100644
 --- a/apps/openmw/mwgui/companionwindow.hpp
 +++ b/apps/openmw/mwgui/companionwindow.hpp
 @@ -1,6 +1,7 @@
@@ -281,9 +339,11 @@ index 183ea20..fa7ed9a 100644
  #include "referenceinterface.hpp"
  #include "windowbase.hpp"
  
-@@ -42,6 +43,8 @@ namespace MWGui
+@@ -41,7 +42,10 @@
+         void setActiveControllerWindow(bool active) override;
  
          MWGui::ItemView* getItemView() { return mItemView; }
++        SortFilterItemModel* getSortFilterModel() { return mSortModel; }
          CompanionItemModel* getModel() { return mModel; }
 +        MWWorld::Ptr getPtr() const { return mPtr; }
 +        int getProfitForLua(bool& hasProfit);
@@ -291,10 +351,9 @@ index 183ea20..fa7ed9a 100644
      private:
          ItemView* mItemView;
 diff --git a/apps/openmw/mwgui/container.cpp b/apps/openmw/mwgui/container.cpp
-index eb1689e..36b8ca3 100644
 --- a/apps/openmw/mwgui/container.cpp
 +++ b/apps/openmw/mwgui/container.cpp
-@@ -116,6 +116,17 @@ namespace MWGui
+@@ -116,6 +116,17 @@
  
          const ItemStack item = mModel->getItem(mSelectedItem);
  
@@ -312,7 +371,7 @@ index eb1689e..36b8ca3 100644
          if (!mModel->onTakeItem(item.mBase, static_cast<int>(count)))
              return;
  
-@@ -129,6 +140,14 @@ namespace MWGui
+@@ -129,6 +140,14 @@
  
          const ItemStack item = mModel->getItem(mSelectedItem);
  
@@ -327,7 +386,7 @@ index eb1689e..36b8ca3 100644
          if (!mModel->onTakeItem(item.mBase, static_cast<int>(count)))
              return;
  
-@@ -247,8 +266,8 @@ namespace MWGui
+@@ -247,8 +266,8 @@
              for (size_t i = 0; i < mModel->getItemCount(); ++i)
              {
                  const ItemStack& item = mModel->getItem(static_cast<ItemModel::ModelIndex>(i));
@@ -338,7 +397,7 @@ index eb1689e..36b8ca3 100644
  
                  invStore.unequipItem(item.mBase);
              }
-@@ -268,10 +287,15 @@ namespace MWGui
+@@ -268,10 +287,15 @@
  
              const ItemStack item = mModel->getItem(static_cast<ItemModel::ModelIndex>(i));
  
@@ -356,22 +415,22 @@ index eb1689e..36b8ca3 100644
  
          MWBase::Environment::get().getWindowManager()->removeGuiMode(GM_Container);
 diff --git a/apps/openmw/mwgui/container.hpp b/apps/openmw/mwgui/container.hpp
-index 7f30e02..7efb1ca 100644
 --- a/apps/openmw/mwgui/container.hpp
 +++ b/apps/openmw/mwgui/container.hpp
-@@ -51,6 +51,7 @@ namespace MWGui
+@@ -50,7 +50,9 @@
+         void setActiveControllerWindow(bool active) override;
  
          MWGui::ItemView* getItemView() { return mItemView; }
++        SortFilterItemModel* getSortFilterModel() { return mSortModel; }
          ItemModel* getModel() { return mModel; }
 +        MWWorld::Ptr getPtr() const { return mPtr; }
  
      private:
          Misc::NotNullPtr<DragAndDrop> mDragAndDrop;
 diff --git a/apps/openmw/mwgui/containeritemmodel.hpp b/apps/openmw/mwgui/containeritemmodel.hpp
-index 08ab7e7..41b95c0 100644
 --- a/apps/openmw/mwgui/containeritemmodel.hpp
 +++ b/apps/openmw/mwgui/containeritemmodel.hpp
-@@ -35,6 +35,10 @@ namespace MWGui
+@@ -35,6 +35,10 @@
          void update() override;
  
          bool usesContainer(const MWWorld::Ptr& container) override;
@@ -383,7 +442,6 @@ index 08ab7e7..41b95c0 100644
      protected:
          MWWorld::Ptr addItem(const ItemStack& item, size_t count, bool allowAutoEquip = true) override;
 diff --git a/apps/openmw/mwgui/draganddrop.cpp b/apps/openmw/mwgui/draganddrop.cpp
-index 6e41d47..4b3ef12 100644
 --- a/apps/openmw/mwgui/draganddrop.cpp
 +++ b/apps/openmw/mwgui/draganddrop.cpp
 @@ -1,22 +1,59 @@
@@ -446,16 +504,17 @@ index 6e41d47..4b3ef12 100644
  
      DragAndDrop::DragAndDrop()
          : mIsOnDragAndDrop(false)
-@@ -28,25 +65,61 @@ namespace MWGui
+@@ -28,25 +65,61 @@
      {
      }
  
 -    void DragAndDrop::startDrag(int index, SortFilterItemModel* sortModel, ItemModel* sourceModel, ItemView* sourceView,
 -        std::size_t count, bool playSound)
+-    {
+-        mItem = sourceModel->getItem(index);
 +    bool DragAndDrop::startDrag(int index, SortFilterItemModel* sortModel, ItemModel* sourceModel,
 +        ItemView* sourceView, std::size_t count, bool playSound)
-     {
--        mItem = sourceModel->getItem(index);
++    {
 +        // Never overwrite an active (e.g. Lua-started) drag: refuse, untouched.
 +        if (mIsOnDragAndDrop || mPhase != Phase::Idle || sourceModel == nullptr || index < 0 || count == 0)
 +            return false;
@@ -515,7 +574,7 @@ index 6e41d47..4b3ef12 100644
              ItemModel::ModelIndex newIndex = -1;
              for (size_t i = 0; i < playerModel->getItemCount(); ++i)
              {
-@@ -56,12 +129,20 @@ namespace MWGui
+@@ -56,12 +129,20 @@
                      break;
                  }
              }
@@ -539,7 +598,7 @@ index 6e41d47..4b3ef12 100644
          }
  
          if (playSound)
-@@ -92,43 +173,51 @@ namespace MWGui
+@@ -92,43 +173,51 @@
          MWBase::Environment::get().getWindowManager()->setDragDrop(true);
  
          mIsOnDragAndDrop = true;
@@ -548,14 +607,17 @@ index 6e41d47..4b3ef12 100644
 +        bumpGeneration();
          // Update item view after completing drag-and-drop setup
 -        mSourceView->update();
+-    }
+-
+-    void DragAndDrop::drop(ItemModel* targetModel, ItemView* targetView, bool playSound)
+-    {
 +        if (mSourceView)
 +            mSourceView->update();
 +        return true;
-     }
- 
--    void DragAndDrop::drop(ItemModel* targetModel, ItemView* targetView, bool playSound)
++    }
++
 +    bool DragAndDrop::drop(ItemModel* targetModel, ItemView* targetView, bool playSound, bool returnToSource)
-     {
++    {
 +        if (!mIsOnDragAndDrop || targetModel == nullptr || mSourceModel == nullptr || mItem.mBase.isEmpty())
 +            return false;
 +        // We can't drop a conjured item to the ground; the target container should always be the source container
@@ -584,14 +646,15 @@ index 6e41d47..4b3ef12 100644
          if (targetModel != mSourceModel)
          {
 -            mSourceModel->moveItem(mItem, mDraggedCount, targetModel);
+-        }
+-
 +            ItemStack moveStack = mItem;
 +            if (returnToSource)
 +                moveStack.mFlags &= ~ItemStack::Flag_Bound; // returning to owner is not a drop/take
 +            const MWWorld::Ptr moved = mSourceModel->moveItem(moveStack, mDraggedCount, targetModel);
 +            if (moved.isEmpty())
 +                return false; // refused (e.g. bound): drag still active
-         }
--
++        }
          mSourceModel->update();
 -
 +        ItemView* sourceView = mSourceView; // finish() nulls it
@@ -609,7 +672,7 @@ index 6e41d47..4b3ef12 100644
      }
  
      void DragAndDrop::update()
-@@ -161,21 +250,100 @@ namespace MWGui
+@@ -161,21 +250,100 @@
              return;
          }
  
@@ -715,7 +778,7 @@ index 6e41d47..4b3ef12 100644
          // since mSourceView doesn't get updated in drag()
          MWBase::Environment::get().getWindowManager()->getInventoryWindow()->updateItemView();
  
-@@ -184,8 +352,1015 @@ namespace MWGui
+@@ -184,8 +352,1042 @@
              MyGUI::Gui::getInstance().destroyWidget(mDraggedWidget);
              mDraggedWidget = nullptr;
          }
@@ -1055,7 +1118,7 @@ index 6e41d47..4b3ef12 100644
 +    }
 +
 +    DragAndDrop::LuaDragResult DragAndDrop::startDragFromLua(
-+        const MWWorld::Ptr& object, const MWWorld::Ptr& item, std::size_t count)
++        const MWWorld::Ptr& object, const MWWorld::Ptr& item, std::size_t count, bool allowEquipped)
 +    {
 +        try
 +        {
@@ -1087,10 +1150,34 @@ index 6e41d47..4b3ef12 100644
 +            }
 +            if (index < 0)
 +                return luaFailClearOwned("not-in-source");
-+            if (stack.mType == ItemStack::Type_Equipped)
-+                return luaFailClearOwned("equipped");
 +            if (count > stack.mCount)
 +                return luaFailClearOwned("invalid-count");
++            bool unequipped = false;
++            if (stack.mType == ItemStack::Type_Equipped)
++            {
++                // Opt-in only, player source only. Validate count
++                // above before any unequip; companion/container
++                // equipped stacks always refuse (no silent pick).
++                if (!allowEquipped || kind != "player")
++                    return luaFailClearOwned("equipped");
++                MWWorld::InventoryStore& invStore = object.getClass().getInventoryStore(object);
++                MWWorld::Ptr newStack = *invStore.unequipItemQuantity(stack.mBase, static_cast<int>(count));
++                unequipped = true;
++                model->update();
++                index = -1;
++                for (std::size_t i = 0; i < model->getItemCount(); ++i)
++                {
++                    ItemStack candidate = model->getItem(static_cast<ItemModel::ModelIndex>(i));
++                    if (candidate.mBase == newStack)
++                    {
++                        index = static_cast<ItemModel::ModelIndex>(i);
++                        stack = candidate;
++                        break;
++                    }
++                }
++                if (index < 0 || stack.mType == ItemStack::Type_Equipped || count > stack.mCount)
++                    return luaFailClearOwned("equipped-unequipped-not-found");
++            }
 +            // Validate EVERYTHING before the crime hook: bound non-player items
 +            // are refused here, so onTakeItem never fires for a doomed take.
 +            const bool bound = (stack.mFlags & ItemStack::Flag_Bound) != 0
@@ -1106,10 +1193,13 @@ index 6e41d47..4b3ef12 100644
 +            if (!startDrag(index, sort, model, nullptr, count))
 +            {
 +                mStartedByLua = false;
-+                return luaFailClearOwned("start-failed"); // owned models cleared
++                // Counts stay exact; item may now be unequipped
++                // (vanilla parity), reported distinctly.
++                return luaFailClearOwned(unequipped ? "equipped-unequipped-start-failed" : "start-failed");
 +            }
 +            LuaDragResult r;
 +            r.mOk = true;
++            r.mUnequipped = unequipped;
 +            r.mGeneration = mGeneration;
 +            r.mCount = mDraggedCount;
 +            return r;
@@ -1732,7 +1822,6 @@ index 6e41d47..4b3ef12 100644
  
  }
 diff --git a/apps/openmw/mwgui/draganddrop.hpp b/apps/openmw/mwgui/draganddrop.hpp
-index 5879d1f..da7a13b 100644
 --- a/apps/openmw/mwgui/draganddrop.hpp
 +++ b/apps/openmw/mwgui/draganddrop.hpp
 @@ -5,6 +5,11 @@
@@ -1747,7 +1836,7 @@ index 5879d1f..da7a13b 100644
  
  namespace MyGUI
  {
-@@ -22,6 +27,8 @@ namespace MWGui
+@@ -22,6 +27,8 @@
      public:
          bool mIsOnDragAndDrop;
          ItemWidget* mDraggedWidget;
@@ -1756,7 +1845,7 @@ index 5879d1f..da7a13b 100644
          ItemModel* mSourceModel;
          ItemView* mSourceView;
          SortFilterItemModel* mSourceSortModel;
-@@ -30,17 +37,145 @@ namespace MWGui
+@@ -30,17 +37,150 @@
  
          DragAndDrop();
  
@@ -1788,6 +1877,7 @@ index 5879d1f..da7a13b 100644
 +            std::string mReason;
 +            std::uint64_t mGeneration = 0;
 +            std::size_t mCount = 0;
++            bool mUnequipped = false; // allowEquipped unequipped exact count first
 +        };
 +        struct LuaDragInfo
 +        {
@@ -1801,7 +1891,11 @@ index 5879d1f..da7a13b 100644
 +            bool mBound = false;
 +        };
 +        LuaDragInfo getLuaDragInfo() const;
-+        LuaDragResult startDragFromLua(const MWWorld::Ptr& object, const MWWorld::Ptr& item, std::size_t count);
++        // allowEquipped (default false = vanilla refusal): player
++        // source only; unequips exact count first (vanilla parity),
++        // then drags the restacked stack. Never companion/container.
++        LuaDragResult startDragFromLua(const MWWorld::Ptr& object, const MWWorld::Ptr& item, std::size_t count,
++            bool allowEquipped = false);
 +        // generation is mandatory (0 never matches); claimedByLua transfers ownership of the
 +        // completion to Lua after engine revalidation, targetObject must be empty then.
 +        LuaDragResult completeDragFromLua(std::uint64_t generation, const MWWorld::Ptr& targetObject, bool claimedByLua);
@@ -1905,10 +1999,9 @@ index 5879d1f..da7a13b 100644
  
  }
 diff --git a/apps/openmw/mwgui/inventoryitemmodel.hpp b/apps/openmw/mwgui/inventoryitemmodel.hpp
-index 636d3be..7eac7e8 100644
 --- a/apps/openmw/mwgui/inventoryitemmodel.hpp
 +++ b/apps/openmw/mwgui/inventoryitemmodel.hpp
-@@ -24,6 +24,7 @@ namespace MWGui
+@@ -24,6 +24,7 @@
          void update() override;
  
          bool usesContainer(const MWWorld::Ptr& container) override;
@@ -1917,7 +2010,6 @@ index 636d3be..7eac7e8 100644
      protected:
          MWWorld::Ptr addItem(const ItemStack& item, size_t count, bool allowAutoEquip = true) override;
 diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventorywindow.cpp
-index 5553d63..e8668d7 100644
 --- a/apps/openmw/mwgui/inventorywindow.cpp
 +++ b/apps/openmw/mwgui/inventorywindow.cpp
 @@ -1,5 +1,6 @@
@@ -1935,10 +2027,11 @@ index 5553d63..e8668d7 100644
  #include "../mwmechanics/npcstats.hpp"
  
  #include "companionwindow.hpp"
-@@ -49,6 +51,23 @@
+@@ -48,6 +50,23 @@
+ 
  namespace
  {
- 
++
 +    // Upstream Class has no hasContainerStore: getContainerStore throws
 +    // when the class has no store (mwworld/class.hpp). Probe by contract.
 +    bool hasContainerStoreForLua(const MWWorld::Ptr& ptr)
@@ -1955,11 +2048,10 @@ index 5553d63..e8668d7 100644
 +            return false;
 +        }
 +    }
-+
+ 
      bool isRightHandWeapon(const MWWorld::Ptr& item)
      {
-         if (item.getClass().getType() != ESM::Weapon::sRecordId)
-@@ -156,7 +175,14 @@ namespace MWGui
+@@ -156,7 +175,14 @@
          adjustPanes();
      }
  
@@ -1975,7 +2067,7 @@ index 5553d63..e8668d7 100644
  
      void InventoryWindow::adjustPanes()
      {
-@@ -190,6 +216,12 @@ namespace MWGui
+@@ -190,6 +216,12 @@
          mFilterMagic->setStateSelected(false);
          mFilterMisc->setStateSelected(false);
  
@@ -1988,7 +2080,7 @@ index 5553d63..e8668d7 100644
          mPreview->updatePtr(mPtr);
          mPreview->rebuild();
          mPreview->update();
-@@ -205,6 +237,18 @@ namespace MWGui
+@@ -205,6 +237,18 @@
  
      void InventoryWindow::clear()
      {
@@ -2007,7 +2099,7 @@ index 5553d63..e8668d7 100644
          mPtr = MWWorld::Ptr();
          mTradeModel = nullptr;
          mSortModel = nullptr;
-@@ -292,6 +336,8 @@ namespace MWGui
+@@ -292,6 +336,8 @@
          }
  
          const ItemStack& item = mTradeModel->getItem(index);
@@ -2016,7 +2108,7 @@ index 5553d63..e8668d7 100644
          const ESM::RefId& sound = item.mBase.getClass().getDownSoundId(item.mBase);
  
          MWWorld::Ptr object = item.mBase;
-@@ -416,12 +462,33 @@ namespace MWGui
+@@ -416,12 +462,33 @@
      void InventoryWindow::dragItem(MyGUI::Widget* /*sender*/, std::size_t count)
      {
          ensureSelectedItemUnequipped(static_cast<int>(count));
@@ -2052,7 +2144,7 @@ index 5553d63..e8668d7 100644
          ensureSelectedItemUnequipped(static_cast<int>(count));
          mItemTransfer->apply(mTradeModel->getItem(mSelectedItem), count, *mItemView);
          notifyContentChanged();
-@@ -429,6 +496,28 @@ namespace MWGui
+@@ -429,6 +496,28 @@
  
      void InventoryWindow::sellItem(MyGUI::Widget* /*sender*/, std::size_t count)
      {
@@ -2081,7 +2173,7 @@ index 5553d63..e8668d7 100644
          ensureSelectedItemUnequipped(static_cast<int>(count));
          const ItemStack& item = mTradeModel->getItem(mSelectedItem);
          const ESM::RefId& sound = item.mBase.getClass().getUpSoundId(item.mBase);
-@@ -468,8 +557,10 @@ namespace MWGui
+@@ -468,8 +557,10 @@
      {
          const ItemStack& item = mTradeModel->getItem(mSelectedItem);
          ensureSelectedItemUnequipped(static_cast<int>(count));
@@ -2094,15 +2186,13 @@ index 5553d63..e8668d7 100644
          notifyContentChanged();
  
          const bool wasEquipped = item.mType == ItemStack::Type_Equipped;
-@@ -702,20 +793,102 @@ namespace MWGui
+@@ -702,20 +793,102 @@
          // else: will be updated in open()
      }
  
--    void InventoryWindow::onAvatarClicked(MyGUI::Widget* /*sender*/)
 +
 +    bool InventoryWindow::useDraggedItemOnAvatar()
-     {
--        if (mDragAndDrop->mIsOnDragAndDrop)
++    {
 +        // Reentrancy guard: a script/Lua hook during use must not double-activate.
 +        if (mDollActivateInProgress)
 +            return false;
@@ -2111,10 +2201,7 @@ index 5553d63..e8668d7 100644
 +            return false;
 +        mDollActivateInProgress = true;
 +        struct Guard
-         {
--            MWWorld::Ptr ptr = mDragAndDrop->mItem.mBase;
--
--            if (mDragAndDrop->mSourceModel != mTradeModel)
++        {
 +            bool& flag;
 +            ~Guard() { flag = false; }
 +        } guard{ mDollActivateInProgress };
@@ -2174,14 +2261,11 @@ index 5553d63..e8668d7 100644
 +            if (mDragAndDrop->mIsOnDragAndDrop && mDragAndDrop->mDraggedCount < countBefore)
 +                return true; // already decremented exactly once by use path
 +            if (physicalAfter < physicalBefore)
-             {
--                // Move item to the player's inventory
--                ptr = mDragAndDrop->mSourceModel->moveItem(
--                    mDragAndDrop->mItem, mDragAndDrop->mDraggedCount, mTradeModel);
++            {
 +                if (mDragAndDrop->mIsOnDragAndDrop)
 +                    mDragAndDrop->onItemConsumed();
 +                return true;
-             }
++            }
 +            return false; // failed/vetoed consumable: no phantom decrement
 +        }
 +        const bool equippedAfter
@@ -2196,17 +2280,26 @@ index 5553d63..e8668d7 100644
 +        }
 +        return false; // unobservable/refused use: drag remains, honest false
 +    }
- 
++
+     void InventoryWindow::onAvatarClicked(MyGUI::Widget* /*sender*/)
+     {
+         if (mDragAndDrop->mIsOnDragAndDrop)
+         {
+-            MWWorld::Ptr ptr = mDragAndDrop->mItem.mBase;
+-
+-            if (mDragAndDrop->mSourceModel != mTradeModel)
+-            {
+-                // Move item to the player's inventory
+-                ptr = mDragAndDrop->mSourceModel->moveItem(
+-                    mDragAndDrop->mItem, mDragAndDrop->mDraggedCount, mTradeModel);
+-            }
+-
 -            MWBase::Environment::get().getLuaManager()->useItem(ptr, MWMechanics::getPlayer(), false);
-+    void InventoryWindow::onAvatarClicked(MyGUI::Widget* /*sender*/)
-+    {
-+        if (mDragAndDrop->mIsOnDragAndDrop)
-+        {
 +            useDraggedItemOnAvatar();
          }
          else
          {
-@@ -792,12 +965,61 @@ namespace MWGui
+@@ -792,12 +965,61 @@
  
      void InventoryWindow::setTrading(bool trading)
      {
@@ -2268,7 +2361,7 @@ index 5553d63..e8668d7 100644
  
          updateArmorRating();
      }
-@@ -873,7 +1095,7 @@ namespace MWGui
+@@ -873,7 +1095,7 @@
              throw std::runtime_error("Added item not found");
  
          if (mDragAndDrop->mIsOnDragAndDrop)
@@ -2277,7 +2370,7 @@ index 5553d63..e8668d7 100644
  
          if (MyGUI::InputManager::getInstance().isAltPressed())
          {
-@@ -883,7 +1105,7 @@ namespace MWGui
+@@ -883,7 +1105,7 @@
          }
          else
          {
@@ -2286,7 +2379,7 @@ index 5553d63..e8668d7 100644
          }
  
          MWBase::Environment::get().getWindowManager()->updateSpellWindow();
-@@ -952,6 +1174,8 @@ namespace MWGui
+@@ -952,6 +1174,8 @@
      void InventoryWindow::rebuildAvatar()
      {
          mPreview->rebuild();
@@ -2295,7 +2388,7 @@ index 5553d63..e8668d7 100644
      }
  
      void InventoryWindow::onInventoryUpdate(const MWWorld::Ptr& ptr)
-@@ -1126,4 +1350,1116 @@ namespace MWGui
+@@ -1126,4 +1350,1116 @@
          mItemView->setActiveControllerWindow(active);
          WindowBase::setActiveControllerWindow(active);
      }
@@ -3413,10 +3506,9 @@ index 5553d63..e8668d7 100644
 +
  }
 diff --git a/apps/openmw/mwgui/inventorywindow.hpp b/apps/openmw/mwgui/inventorywindow.hpp
-index c4c9ce2..90d1ac9 100644
 --- a/apps/openmw/mwgui/inventorywindow.hpp
 +++ b/apps/openmw/mwgui/inventorywindow.hpp
-@@ -10,13 +10,25 @@
+@@ -10,11 +10,23 @@
  
  #include <osg/Vec2i>
  
@@ -3432,17 +3524,15 @@ index c4c9ce2..90d1ac9 100644
  namespace MWRender
  {
      class InventoryPreview;
- }
- 
++}
++
 +namespace MyGUI
 +{
 +    class ITexture;
-+}
-+
+ }
+ 
  namespace MWGui
- {
-     namespace Widgets
-@@ -44,11 +56,154 @@ namespace MWGui
+@@ -44,11 +56,154 @@
          /// start trading, disables item drag&drop
          void setTrading(bool trading);
  
@@ -3597,7 +3687,7 @@ index c4c9ce2..90d1ac9 100644
  
          void rebuildAvatar();
  
-@@ -113,11 +268,38 @@ namespace MWGui
+@@ -113,11 +268,38 @@
          int mLastXSize;
          int mLastYSize;
  
@@ -3637,7 +3727,7 @@ index c4c9ce2..90d1ac9 100644
  
          void toggleMaximized();
  
-@@ -146,6 +328,9 @@ namespace MWGui
+@@ -146,6 +328,9 @@
          void onFilterChanged(MyGUI::Widget* sender);
          void onNameFilterChanged(MyGUI::EditBox* sender);
          void onAvatarClicked(MyGUI::Widget* sender);
@@ -3648,10 +3738,9 @@ index c4c9ce2..90d1ac9 100644
  
          void updateEncumbranceBar();
 diff --git a/apps/openmw/mwgui/itemmodel.hpp b/apps/openmw/mwgui/itemmodel.hpp
-index dd094e8..b62e2a1 100644
 --- a/apps/openmw/mwgui/itemmodel.hpp
 +++ b/apps/openmw/mwgui/itemmodel.hpp
-@@ -73,6 +73,7 @@ namespace MWGui
+@@ -73,6 +73,7 @@
          virtual bool onTakeItem(const MWWorld::Ptr& item, int count);
  
          virtual bool usesContainer(const MWWorld::Ptr& container) = 0;
@@ -3659,7 +3748,7 @@ index dd094e8..b62e2a1 100644
  
      protected:
          virtual MWWorld::Ptr addItem(const ItemStack& item, size_t count, bool allowAutoEquip = true) = 0;
-@@ -108,6 +109,10 @@ namespace MWGui
+@@ -108,6 +109,10 @@
          ModelIndex mapFromSource(ModelIndex index);
  
          bool usesContainer(const MWWorld::Ptr& container) override;
@@ -3671,10 +3760,9 @@ index dd094e8..b62e2a1 100644
      protected:
          MWWorld::Ptr addItem(const ItemStack& item, size_t count, bool allowAutoEquip = true) override;
 diff --git a/apps/openmw/mwgui/tradeitemmodel.cpp b/apps/openmw/mwgui/tradeitemmodel.cpp
-index d4af1dc..311535d 100644
 --- a/apps/openmw/mwgui/tradeitemmodel.cpp
 +++ b/apps/openmw/mwgui/tradeitemmodel.cpp
-@@ -143,6 +143,39 @@ namespace MWGui
+@@ -143,6 +143,39 @@
          return mBorrowedToUs;
      }
  
@@ -3715,10 +3803,9 @@ index d4af1dc..311535d 100644
      {
          for (ItemStack& itemStack : mBorrowedToUs)
 diff --git a/apps/openmw/mwgui/tradeitemmodel.hpp b/apps/openmw/mwgui/tradeitemmodel.hpp
-index 856f335..c206a87 100644
 --- a/apps/openmw/mwgui/tradeitemmodel.hpp
 +++ b/apps/openmw/mwgui/tradeitemmodel.hpp
-@@ -44,6 +44,16 @@ namespace MWGui
+@@ -44,6 +44,16 @@
          void adjustEncumbrance(float& encumbrance);
  
          const std::vector<ItemStack> getItemsBorrowedToUs() const;
@@ -3736,19 +3823,17 @@ index 856f335..c206a87 100644
      private:
          void borrowImpl(const ItemStack& item, std::vector<ItemStack>& out);
 diff --git a/apps/openmw/mwgui/tradewindow.hpp b/apps/openmw/mwgui/tradewindow.hpp
-index 3322f4c..2709d07 100644
 --- a/apps/openmw/mwgui/tradewindow.hpp
 +++ b/apps/openmw/mwgui/tradewindow.hpp
-@@ -1,6 +1,8 @@
+@@ -1,5 +1,7 @@
  #ifndef MWGUI_TRADEWINDOW_H
  #define MWGUI_TRADEWINDOW_H
- 
-+#include <MyGUI_Button.h>
 +
++#include <MyGUI_Button.h>
+ 
  #include "referenceinterface.hpp"
  #include "windowbase.hpp"
- 
-@@ -26,6 +28,7 @@ namespace MWGui
+@@ -26,6 +28,7 @@
          TradeWindow();
  
          void setPtr(const MWWorld::Ptr& actor) override;
@@ -3756,7 +3841,7 @@ index 3322f4c..2709d07 100644
  
          void onClose() override;
          void onFrame(float dt) override;
-@@ -45,6 +48,15 @@ namespace MWGui
+@@ -45,6 +48,16 @@
          EventHandle_TradeDone eventTradeDone;
  
          std::string_view getWindowIdForLua() const override { return "Trade"; }
@@ -3769,14 +3854,22 @@ index 3322f4c..2709d07 100644
 +        }
 +        void submitForLua() { onOfferButtonClicked(mOfferButton); }
 +        void cancelForLua() { onCancelButtonClicked(mCancelButton); }
++        SortFilterItemModel* getSortFilterModel() { return mSortModel; }
  
          bool onControllerButtonEvent(const SDL_ControllerButtonEvent& arg) override;
          void setActiveControllerWindow(bool active) override;
 diff --git a/apps/openmw/mwgui/windowmanagerimp.cpp b/apps/openmw/mwgui/windowmanagerimp.cpp
-index 2c27ece..80df586 100644
 --- a/apps/openmw/mwgui/windowmanagerimp.cpp
 +++ b/apps/openmw/mwgui/windowmanagerimp.cpp
-@@ -190,6 +190,7 @@ namespace MWGui
+@@ -118,6 +118,7 @@
+ #include "resourceskin.hpp"
+ #include "screenfader.hpp"
+ #include "scrollwindow.hpp"
++#include "sortfilteritemmodel.hpp"
+ #include "settingswindow.hpp"
+ #include "spellbuyingwindow.hpp"
+ #include "spellview.hpp"
+@@ -190,6 +191,7 @@
          , mPostProcessorHud(nullptr)
          , mJailScreen(nullptr)
          , mContainerWindow(nullptr)
@@ -3784,7 +3877,7 @@ index 2c27ece..80df586 100644
          , mControllerButtonsOverlay(nullptr)
          , mInventoryTabsOverlay(nullptr)
          , mTranslationDataStorage(translationDataStorage)
-@@ -471,6 +472,7 @@ namespace MWGui
+@@ -471,6 +473,7 @@
  
          auto companionWindow
              = std::make_unique<CompanionWindow>(*mDragAndDrop, *mItemTransfer, mMessageBoxManager.get());
@@ -3792,7 +3885,7 @@ index 2c27ece..80df586 100644
          trackWindow(companionWindow.get(), makeCompanionWindowSettingValues());
          mGuiModeStates[GM_Companion] = GuiModeState({ mInventoryWindow, companionWindow.get() });
          mWindows.push_back(std::move(companionWindow));
-@@ -763,7 +765,9 @@ namespace MWGui
+@@ -763,7 +766,9 @@
      {
          if (mDragAndDrop && mDragAndDrop->mIsOnDragAndDrop)
          {
@@ -3803,7 +3896,7 @@ index 2c27ece..80df586 100644
              return;
          }
  
-@@ -1421,6 +1425,31 @@ namespace MWGui
+@@ -1421,6 +1426,31 @@
          if (mode == GM_Inventory && mAllowed == GW_None)
              return;
  
@@ -3835,21 +3928,21 @@ index 2c27ece..80df586 100644
          if (mGuiModes.empty() || mGuiModes.back() != mode)
          {
              // If this mode already exists somewhere in the stack, just bring it to the front.
-@@ -1452,6 +1481,13 @@ namespace MWGui
+@@ -1451,6 +1481,13 @@
+             popGuiMode();
              throw;
          }
- 
++
 +        // Rev170: book/scroll windows are untracked (no [Windows] keys,
 +        // no clamp) and centre a fixed layout that can exceed the view
 +        // (layout x GUI scaling x DPI), putting Take/Close off-screen.
 +        // Fit-to-screen after setPtr (text/buttons set), before visible.
 +        if (mode == GM_Book || mode == GM_Scroll)
 +            fitBookOrScrollWindow(mode == GM_Scroll);
-+
+ 
          mKeyboardNavigation->restoreFocus(mode);
  
-         updateVisible();
-@@ -1474,6 +1510,39 @@ namespace MWGui
+@@ -1474,6 +1511,39 @@
          }
      }
  
@@ -3889,7 +3982,7 @@ index 2c27ece..80df586 100644
      void WindowManager::setCullMask(uint32_t mask)
      {
          mViewer->getCamera()->setCullMask(mask);
-@@ -1493,7 +1562,8 @@ namespace MWGui
+@@ -1493,7 +1563,8 @@
      {
          if (mDragAndDrop && mDragAndDrop->mIsOnDragAndDrop)
          {
@@ -3899,7 +3992,7 @@ index 2c27ece..80df586 100644
          }
  
          if (!mGuiModes.empty())
-@@ -1548,6 +1618,10 @@ namespace MWGui
+@@ -1548,6 +1619,10 @@
              return;
          }
  
@@ -3910,7 +4003,7 @@ index 2c27ece..80df586 100644
          std::vector<GuiMode>::iterator it = mGuiModes.begin();
          while (it != mGuiModes.end())
          {
-@@ -1667,6 +1741,169 @@ namespace MWGui
+@@ -1667,6 +1742,302 @@
      {
          return mGuiModeStates[mode].mWindows;
      }
@@ -4077,10 +4170,143 @@ index 2c27ece..80df586 100644
 +        }
 +        return rects;
 +    }
++
++    MWBase::WindowManager::VanillaItemFilterResult WindowManager::setVanillaItemFilterForLua(
++        const MWBase::WindowManager::VanillaItemFilter& filter)
++    {
++        MWBase::WindowManager::VanillaItemFilterResult result;
++        SortFilterItemModel* model = nullptr;
++        ItemView* view = nullptr;
++        if (filter.mWindow == "inventory" && mInventoryWindow)
++        {
++            model = mInventoryWindow->getSortFilterModel();
++        }
++        else if (filter.mWindow == "container" && mContainerWindow)
++        {
++            model = mContainerWindow->getSortFilterModel();
++            view = mContainerWindow->getItemView();
++        }
++        else if (filter.mWindow == "companion" && mCompanionWindow)
++        {
++            model = mCompanionWindow->getSortFilterModel();
++            view = mCompanionWindow->getItemView();
++        }
++        else if (filter.mWindow == "trade" && mTradeWindow)
++        {
++            model = mTradeWindow->getSortFilterModel();
++        }
++        else
++        {
++            result.mReason = "unknown-window";
++            return result;
++        }
++        if (!model)
++        {
++            result.mReason = "no-model";
++            return result;
++        }
++        if (filter.mHasCategory)
++            model->setCategory(filter.mCategory);
++        if (filter.mHasFilter)
++            model->setFilter(filter.mFilter);
++        if (filter.mHasNameFilter)
++            model->setNameFilter(filter.mNameFilter);
++        if (filter.mHasEffectFilter)
++            model->setEffectFilter(filter.mEffectFilter);
++        if (filter.mHasApparatusType)
++            model->setApparatusTypeFilter(filter.mApparatusType);
++        if (filter.mHasSortByType)
++            model->setSortByType(filter.mSortByType);
++        model->update();
++        if (filter.mWindow == "inventory" && mInventoryWindow)
++            mInventoryWindow->updateItemView();
++        else if (filter.mWindow == "trade" && mTradeWindow)
++            mTradeWindow->updateItemView();
++        else if (view)
++            view->update();
++        result.mOk = true;
++        result.mReason = "";
++        result.mItemCount = static_cast<int>(model->getItemCount());
++        return result;
++    }
++
++    std::size_t WindowManager::getCustomMarkerCountForLua() const
++    {
++        return mCustomMarkers.size();
++    }
++
++    void WindowManager::clearCustomMarkersForLua()
++    {
++        mCustomMarkers.clear();
++    }
++
++    bool WindowManager::setWindowPinnedForLua(std::string_view name, bool pinned, bool& found)
++    {
++        found = true;
++        if (name == "inventory" && mInventoryWindow)
++            mInventoryWindow->setPinned(pinned);
++        else if (name == "stats" && mStatsWindow)
++            mStatsWindow->setPinned(pinned);
++        else if (name == "map" && mMap)
++            mMap->setPinned(pinned);
++        else if (name == "magic" && mSpellWindow)
++            mSpellWindow->setPinned(pinned);
++        else
++        {
++            found = false;
++            return false;
++        }
++        updateVisible();
++        return pinned;
++    }
++
++    bool WindowManager::getWindowPinnedForLua(std::string_view name, bool& found) const
++    {
++        found = true;
++        if (name == "inventory" && mInventoryWindow)
++            return mInventoryWindow->pinned();
++        if (name == "stats" && mStatsWindow)
++            return mStatsWindow->pinned();
++        if (name == "map" && mMap)
++            return mMap->pinned();
++        if (name == "magic" && mSpellWindow)
++            return mSpellWindow->pinned();
++        found = false;
++        return false;
++    }
++
++    void WindowManager::onLuaCountDialogOk(MyGUI::Widget* /*sender*/, std::size_t count)
++    {
++        std::function<void(std::size_t)> callback = std::move(mLuaCountCallback);
++        mLuaCountCallback = nullptr;
++        if (callback)
++            callback(count);
++    }
++
++    bool WindowManager::openCountDialogForLua(const std::string& name, const std::string& message, int count,
++        std::function<void(std::size_t)> callback, std::string& reason)
++    {
++        if (!mCountDialog)
++        {
++            reason = "no-window";
++            return false;
++        }
++        if (mCountDialog->isVisible())
++        {
++            reason = "count-dialog-busy";
++            return false;
++        }
++        mLuaCountCallback = std::move(callback);
++        mCountDialog->openCountDialog(name, message, count);
++        mCountDialog->eventOkClicked.clear();
++        mCountDialog->eventOkClicked += MyGUI::newDelegate(this, &WindowManager::onLuaCountDialogOk);
++        reason = "";
++        return true;
++    }
      MWGui::InventoryWindow* WindowManager::getInventoryWindow()
      {
          return mInventoryWindow;
-@@ -2057,6 +2294,11 @@ namespace MWGui
+@@ -2057,6 +2428,11 @@
  
      void WindowManager::clear()
      {
@@ -4092,7 +4318,7 @@ index 2c27ece..80df586 100644
          mPlayerBounty = -1;
  
          for (const auto& window : mWindows)
-@@ -2812,3 +3054,24 @@ namespace MWGui
+@@ -2812,3 +3188,24 @@
              window->onInventoryUpdate(ptr);
      }
  }
@@ -4118,10 +4344,9 @@ index 2c27ece..80df586 100644
 +    }
 +}
 diff --git a/apps/openmw/mwgui/windowmanagerimp.hpp b/apps/openmw/mwgui/windowmanagerimp.hpp
-index 10b9400..eb4288b 100644
 --- a/apps/openmw/mwgui/windowmanagerimp.hpp
 +++ b/apps/openmw/mwgui/windowmanagerimp.hpp
-@@ -184,12 +184,17 @@ namespace MWGui
+@@ -184,12 +184,25 @@
  
          /// \todo investigate, if we really need to expose every single lousy UI element to the outside world
          MWGui::InventoryWindow* getInventoryWindow() override;
@@ -4136,10 +4361,18 @@ index 10b9400..eb4288b 100644
          MWGui::PostProcessorHud* getPostProcessorHud() override;
          std::vector<MWGui::WindowBase*> getGuiModeWindows(GuiMode mode) override;
 +        std::vector<MWBase::WindowManager::VanillaWindowRect> getVanillaWindowRectsForLua() override;
++        MWBase::WindowManager::VanillaItemFilterResult setVanillaItemFilterForLua(
++            const MWBase::WindowManager::VanillaItemFilter& filter) override;
++        std::size_t getCustomMarkerCountForLua() const override;
++        void clearCustomMarkersForLua() override;
++        bool setWindowPinnedForLua(std::string_view name, bool pinned, bool& found) override;
++        bool getWindowPinnedForLua(std::string_view name, bool& found) const override;
++        bool openCountDialogForLua(const std::string& name, const std::string& message, int count,
++            std::function<void(std::size_t)> callback, std::string& reason) override;
  
          /// Make the player use an item, while updating GUI state accordingly
          void useItem(const MWWorld::Ptr& item, bool bypassBeastRestrictions = false) override;
-@@ -462,6 +467,11 @@ namespace MWGui
+@@ -462,7 +475,14 @@
          InventoryWindow* mInventoryWindow;
          ScrollWindow* mScrollWindow;
          BookWindow* mBookWindow;
@@ -4149,9 +4382,12 @@ index 10b9400..eb4288b 100644
 +        MyGUI::IntSize mScrollLayoutSize{ 0, 0 };
 +        void fitBookOrScrollWindow(bool scroll);
          CountDialog* mCountDialog;
++        std::function<void(std::size_t)> mLuaCountCallback;
++        void onLuaCountDialogOk(MyGUI::Widget* sender, std::size_t count);
          TradeWindow* mTradeWindow;
          SettingsWindow* mSettingsWindow;
-@@ -481,6 +491,7 @@ namespace MWGui
+         ConfirmationDialog* mConfirmationDialog;
+@@ -481,6 +501,7 @@
          PostProcessorHud* mPostProcessorHud;
          JailScreen* mJailScreen;
          ContainerWindow* mContainerWindow;
@@ -4160,7 +4396,6 @@ index 10b9400..eb4288b 100644
          InventoryTabsOverlay* mInventoryTabsOverlay;
  
 diff --git a/apps/openmw/mwlua/uibindings.cpp b/apps/openmw/mwlua/uibindings.cpp
-index ca23f4c..5d84a33 100644
 --- a/apps/openmw/mwlua/uibindings.cpp
 +++ b/apps/openmw/mwlua/uibindings.cpp
 @@ -1,5 +1,8 @@
@@ -4181,17 +4416,18 @@ index ca23f4c..5d84a33 100644
  #include <numbers>
  
  #include "context.hpp"
-@@ -29,6 +34,9 @@
+@@ -29,6 +34,10 @@
  #include "../mwbase/inputmanager.hpp"
  #include "../mwbase/statemanager.hpp"
  #include "../mwbase/windowmanager.hpp"
 +#include "../mwbase/world.hpp"
 +#include "../mwgui/draganddrop.hpp"
 +#include "../mwgui/inventorywindow.hpp"
++#include "../mwgui/windowbase.hpp"
  
  #include <format>
  
-@@ -115,6 +123,78 @@ namespace MWLua
+@@ -115,6 +124,570 @@
                  [position] { MWBase::Environment::get().getInputManager()->setCursorPosition(position); });
          };
          api["getCursorPosition"] = []() { return MWBase::Environment::get().getInputManager()->getCursorPosition(); };
@@ -4267,10 +4503,502 @@ index ca23f4c..5d84a33 100644
 +            res["reason"] = "";
 +            return res;
 +        };
++
++        // Exhaustive API-only successor: opt-in bindings over
++        // evidenced WindowManager virtuals only. No call = vanilla.
++        // Every binding returns {ok,reason,...}; menu refuses.
++        {
++            auto apiResult = [](sol::this_state thisState, bool ok, const std::string& reason) {
++                sol::table res(thisState, sol::create);
++                res["ok"] = ok;
++                res["reason"] = reason;
++                return res;
++            };
++            auto guiWindowOf = [](std::string_view name, MWGui::GuiWindow& out) {
++                if (name == "map") out = MWGui::GW_Map;
++                else if (name == "inventory") out = MWGui::GW_Inventory;
++                else if (name == "magic") out = MWGui::GW_Magic;
++                else if (name == "stats") out = MWGui::GW_Stats;
++                else return false;
++                return true;
++            };
++            api["getUiModeState"] = [windowManager, menu, apiResult](sol::this_state thisState) {
++                if (menu)
++                    return apiResult(thisState, false, "menu-context");
++                try
++                {
++                    sol::table res = apiResult(thisState, true, "");
++                    const auto it = modeToName.find(windowManager->getMode());
++                    res["mode"] = it != modeToName.end() ? std::string(it->second) : std::string("");
++                    sol::table stack(thisState, sol::create);
++                    int i = 1;
++                    for (MWGui::GuiMode m : windowManager->getGuiModeStack())
++                    {
++                        const auto mit = modeToName.find(m);
++                        stack[i++] = mit != modeToName.end() ? std::string(mit->second) : std::string("");
++                    }
++                    res["stack"] = stack;
++                    res["isGuiMode"] = windowManager->isGuiMode();
++                    res["isConsoleMode"] = windowManager->isConsoleMode();
++                    res["journalAllowed"] = windowManager->getJournalAllowed();
++                    res["restEnabled"] = windowManager->getRestEnabled();
++                    res["playerSleeping"] = windowManager->getPlayerSleeping();
++                    res["fullHelp"] = windowManager->getFullHelp();
++                    res["savingAllowed"] = windowManager->isSavingAllowed();
++                    res["messagesCount"] = static_cast<double>(windowManager->getMessagesCount());
++                    res["version"] = windowManager->getVersionDescription();
++                    return res;
++                }
++                catch (...) { return apiResult(thisState, false, "exception"); }
++            };
++            api["containsUiMode"] = [windowManager, menu, apiResult](
++                                        sol::this_state thisState, std::string name) {
++                if (menu)
++                    return apiResult(thisState, false, "menu-context");
++                const auto it = nameToMode.find(name);
++                if (it == nameToMode.end())
++                    return apiResult(thisState, false, "unknown-mode");
++                sol::table res = apiResult(thisState, true, "");
++                res["contains"] = windowManager->containsMode(it->second);
++                res["mode"] = name;
++                return res;
++            };
++            api["exitCurrentGuiMode"] = [windowManager, menu, apiResult](sol::this_state thisState) {
++                if (menu)
++                    return apiResult(thisState, false, "menu-context");
++                windowManager->exitCurrentGuiMode();
++                return apiResult(thisState, true, "");
++            };
++            api["removeUiMode"] = [windowManager, menu, apiResult](
++                                      sol::this_state thisState, std::string name) {
++                if (menu)
++                    return apiResult(thisState, false, "menu-context");
++                const auto it = nameToMode.find(name);
++                if (it == nameToMode.end())
++                    return apiResult(thisState, false, "unknown-mode");
++                windowManager->removeGuiMode(it->second);
++                return apiResult(thisState, true, "");
++            };
++            api["toggleGuiWindow"] = [windowManager, menu, apiResult, guiWindowOf](
++                                         sol::this_state thisState, std::string name) {
++                if (menu)
++                    return apiResult(thisState, false, "menu-context");
++                MWGui::GuiWindow wnd;
++                if (!guiWindowOf(name, wnd))
++                    return apiResult(thisState, false, "unknown-window");
++                windowManager->toggleVisible(wnd);
++                return apiResult(thisState, true, "");
++            };
++            api["setGuiWindowForceHidden"] = [windowManager, menu, apiResult, guiWindowOf](
++                                                 sol::this_state thisState, std::string name, bool hidden) {
++                if (menu)
++                    return apiResult(thisState, false, "menu-context");
++                MWGui::GuiWindow wnd;
++                if (!guiWindowOf(name, wnd))
++                    return apiResult(thisState, false, "unknown-window");
++                if (hidden)
++                    windowManager->forceHide(wnd);
++                else
++                    windowManager->unsetForceHide(wnd);
++                sol::table res = apiResult(thisState, true, "");
++                res["hidden"] = hidden;
++                return res;
++            };
++            api["allowGuiWindow"] = [windowManager, menu, apiResult, guiWindowOf](
++                                        sol::this_state thisState, std::string name) {
++                if (menu)
++                    return apiResult(thisState, false, "menu-context");
++                MWGui::GuiWindow wnd;
++                if (!guiWindowOf(name, wnd))
++                    return apiResult(thisState, false, "unknown-window");
++                windowManager->allow(wnd);
++                return apiResult(thisState, true, "");
++            };
++            api["disallowAllGuiWindows"] = [windowManager, menu, apiResult](sol::this_state thisState) {
++                if (menu)
++                    return apiResult(thisState, false, "menu-context");
++                windowManager->disallowAll();
++                return apiResult(thisState, true, "");
++            };
++            api["isGuiWindowAllowed"] = [windowManager, menu, apiResult, guiWindowOf](
++                                            sol::this_state thisState, std::string name) {
++                if (menu)
++                    return apiResult(thisState, false, "menu-context");
++                MWGui::GuiWindow wnd;
++                if (!guiWindowOf(name, wnd))
++                    return apiResult(thisState, false, "unknown-window");
++                sol::table res = apiResult(thisState, true, "");
++                res["allowed"] = windowManager->isAllowed(wnd);
++                return res;
++            };
++            api["pinGuiWindow"] = [windowManager, menu, apiResult, guiWindowOf](
++                                      sol::this_state thisState, std::string name) {
++                if (menu)
++                    return apiResult(thisState, false, "menu-context");
++                MWGui::GuiWindow wnd;
++                if (!guiWindowOf(name, wnd))
++                    return apiResult(thisState, false, "unknown-window");
++                windowManager->pinWindow(wnd);
++                return apiResult(thisState, true, "");
++            };
++            api["setWindowPinned"] = [windowManager, menu, apiResult](
++                                         sol::this_state thisState, std::string name, bool pinned) {
++                if (menu)
++                    return apiResult(thisState, false, "menu-context");
++                bool found = false;
++                const bool value = windowManager->setWindowPinnedForLua(name, pinned, found);
++                if (!found)
++                    return apiResult(thisState, false, "unknown-window");
++                sol::table res = apiResult(thisState, true, "");
++                res["pinned"] = value;
++                return res;
++            };
++            api["getWindowPinned"] = [windowManager, menu, apiResult](
++                                         sol::this_state thisState, std::string name) {
++                if (menu)
++                    return apiResult(thisState, false, "menu-context");
++                bool found = false;
++                const bool value = windowManager->getWindowPinnedForLua(name, found);
++                if (!found)
++                    return apiResult(thisState, false, "unknown-window");
++                sol::table res = apiResult(thisState, true, "");
++                res["pinned"] = value;
++                return res;
++            };
++            api["toggleFogOfWar"] = [windowManager, menu, apiResult](sol::this_state thisState) {
++                if (menu)
++                    return apiResult(thisState, false, "menu-context");
++                sol::table res = apiResult(thisState, true, "");
++                res["fog"] = windowManager->toggleFogOfWar();
++                return res;
++            };
++            api["addVisitedLocation"] = [windowManager, menu, apiResult](sol::this_state thisState,
++                                            std::string name, double x, double y) {
++                if (menu)
++                    return apiResult(thisState, false, "menu-context");
++                auto valid = [](double v) {
++                    return std::isfinite(v) && v == std::floor(v) && v >= -100000 && v <= 100000;
++                };
++                if (name.empty() || name.size() > 128 || !valid(x) || !valid(y))
++                    return apiResult(thisState, false, "invalid-args");
++                windowManager->addVisitedLocation(name, static_cast<int>(x), static_cast<int>(y));
++                return apiResult(thisState, true, "");
++            };
++            api["getMapState"] = [windowManager, menu, apiResult](sol::this_state thisState) {
++                if (menu)
++                    return apiResult(thisState, false, "menu-context");
++                sol::table res = apiResult(thisState, true, "");
++                res["markerCount"] = static_cast<double>(windowManager->getCustomMarkerCountForLua());
++                bool found = false;
++                res["mapPinned"] = windowManager->getWindowPinnedForLua("map", found);
++                res["journalAllowed"] = windowManager->getJournalAllowed();
++                return res;
++            };
++            api["clearCustomMarkers"] = [windowManager, menu, apiResult](sol::this_state thisState) {
++                if (menu)
++                    return apiResult(thisState, false, "menu-context");
++                windowManager->clearCustomMarkersForLua();
++                sol::table res = apiResult(thisState, true, "");
++                res["markerCount"] = 0;
++                return res;
++            };
++            api["setVanillaItemFilter"] = [windowManager, menu, apiResult](
++                                              sol::this_state thisState, sol::table options) {
++                if (menu)
++                    return apiResult(thisState, false, "menu-context");
++                try
++                {
++                    auto window = options.get<sol::optional<std::string>>("window");
++                    if (!window.has_value())
++                        return apiResult(thisState, false, "invalid-args");
++                    MWBase::WindowManager::VanillaItemFilter filter;
++                    filter.mWindow = *window;
++                    auto validInt = [](const sol::optional<double>& v, double lo, double hi) {
++                        return !v.has_value()
++                            || (std::isfinite(*v) && *v == std::floor(*v) && *v >= lo && *v <= hi);
++                    };
++                    auto category = options.get<sol::optional<double>>("category");
++                    auto filterBits = options.get<sol::optional<double>>("filter");
++                    auto apparatus = options.get<sol::optional<double>>("apparatusType");
++                    auto nameFilter = options.get<sol::optional<std::string>>("nameFilter");
++                    auto effectFilter = options.get<sol::optional<std::string>>("effectFilter");
++                    auto sortByType = options.get<sol::optional<bool>>("sortByType");
++                    if (!validInt(category, 0, 255) || !validInt(filterBits, 0, 511)
++                        || !validInt(apparatus, -2147483648.0, 2147483647.0)
++                        || (nameFilter.has_value() && nameFilter->size() > 128)
++                        || (effectFilter.has_value() && effectFilter->size() > 128))
++                        return apiResult(thisState, false, "invalid-args");
++                    if (category.has_value()) { filter.mHasCategory = true; filter.mCategory = static_cast<int>(*category); }
++                    if (filterBits.has_value()) { filter.mHasFilter = true; filter.mFilter = static_cast<int>(*filterBits); }
++                    if (nameFilter.has_value()) { filter.mHasNameFilter = true; filter.mNameFilter = *nameFilter; }
++                    if (effectFilter.has_value()) { filter.mHasEffectFilter = true; filter.mEffectFilter = *effectFilter; }
++                    if (apparatus.has_value()) { filter.mHasApparatusType = true; filter.mApparatusType = static_cast<std::int32_t>(*apparatus); }
++                    if (sortByType.has_value()) { filter.mHasSortByType = true; filter.mSortByType = *sortByType; }
++                    const auto result = windowManager->setVanillaItemFilterForLua(filter);
++                    sol::table res = apiResult(thisState, result.mOk, result.mReason);
++                    res["window"] = filter.mWindow;
++                    res["itemCount"] = result.mItemCount;
++                    if (filter.mHasCategory) res["category"] = filter.mCategory;
++                    if (filter.mHasFilter) res["filter"] = filter.mFilter;
++                    if (filter.mHasNameFilter) res["nameFilter"] = filter.mNameFilter;
++                    if (filter.mHasEffectFilter) res["effectFilter"] = filter.mEffectFilter;
++                    if (filter.mHasApparatusType) res["apparatusType"] = filter.mApparatusType;
++                    if (filter.mHasSortByType) res["sortByType"] = filter.mSortByType;
++                    return res;
++                }
++                catch (...) { return apiResult(thisState, false, "exception"); }
++            };
++            api["openCountDialog"] = [windowManager, menu, apiResult](
++                                         sol::this_state thisState, sol::table options) {
++                if (menu)
++                    return apiResult(thisState, false, "menu-context");
++                try
++                {
++                    auto name = options.get<sol::optional<std::string>>("name");
++                    auto message = options.get<sol::optional<std::string>>("message");
++                    auto count = options.get<sol::optional<double>>("count");
++                    sol::object callback = options["callback"];
++                    if (!name.has_value() || name->empty() || name->size() > 256
++                        || (message.has_value() && message->size() > 256)
++                        || !count.has_value() || !std::isfinite(*count) || *count != std::floor(*count)
++                        || *count < 1 || *count > 2147483647.0 || !callback.valid() || callback == sol::nil)
++                        return apiResult(thisState, false, "invalid-args");
++                    std::string reason;
++                    const bool ok = windowManager->openCountDialogForLua(*name,
++                        message.value_or("#{sTake}"), static_cast<int>(*count),
++                        [callback](std::size_t chosen) {
++                            try
++                            {
++                                sol::protected_function fn(callback);
++                                (void)fn(static_cast<double>(chosen));
++                            }
++                            catch (...) {}
++                        },
++                        reason);
++                    return apiResult(thisState, ok, reason);
++                }
++                catch (...) { return apiResult(thisState, false, "exception"); }
++            };
++            api["updateActivatedQuickKey"] = [windowManager, menu, apiResult](sol::this_state thisState) {
++                if (menu)
++                    return apiResult(thisState, false, "menu-context");
++                windowManager->updateActivatedQuickKey();
++                return apiResult(thisState, true, "");
++            };
++            api["cycleSpell"] = [windowManager, menu, apiResult](sol::this_state thisState, bool next) {
++                if (menu)
++                    return apiResult(thisState, false, "menu-context");
++                windowManager->cycleSpell(next);
++                return apiResult(thisState, true, "");
++            };
++            api["cycleWeapon"] = [windowManager, menu, apiResult](sol::this_state thisState, bool next) {
++                if (menu)
++                    return apiResult(thisState, false, "menu-context");
++                windowManager->cycleWeapon(next);
++                return apiResult(thisState, true, "");
++            };
++            api["updateSpellWindow"] = [windowManager, menu, apiResult](sol::this_state thisState) {
++                if (menu)
++                    return apiResult(thisState, false, "menu-context");
++                windowManager->updateSpellWindow();
++                return apiResult(thisState, true, "");
++            };
++            api["getSelectedState"] = [windowManager, menu, apiResult](sol::this_state thisState) {
++                if (menu)
++                    return apiResult(thisState, false, "menu-context");
++                sol::table res = apiResult(thisState, true, "");
++                res["hasSpell"] = !windowManager->getSelectedSpell().empty();
++                res["hasWeapon"] = !windowManager->getSelectedWeapon().isEmpty();
++                res["hasEnchantItem"] = !windowManager->getSelectedEnchantItem().isEmpty();
++                if (!windowManager->getSelectedWeapon().isEmpty())
++                    res["weapon"] = LObject(windowManager->getSelectedWeapon());
++                if (!windowManager->getSelectedEnchantItem().isEmpty())
++                    res["enchantItem"] = LObject(windowManager->getSelectedEnchantItem());
++                return res;
++            };
++            api["setSelectedSpell"] = [windowManager, menu, apiResult](sol::this_state thisState,
++                                          std::string spellId, sol::optional<double> chance) {
++                if (menu)
++                    return apiResult(thisState, false, "menu-context");
++                const double value = chance.value_or(100);
++                if (spellId.empty() || spellId.size() > 128 || !std::isfinite(value)
++                    || value != std::floor(value) || value < 0 || value > 100)
++                    return apiResult(thisState, false, "invalid-args");
++                windowManager->setSelectedSpell(
++                    ESM::RefId::deserializeText(spellId), static_cast<int>(value));
++                return apiResult(thisState, true, "");
++            };
++            api["unsetSelectedSpell"] = [windowManager, menu, apiResult](sol::this_state thisState) {
++                if (menu)
++                    return apiResult(thisState, false, "menu-context");
++                windowManager->unsetSelectedSpell();
++                return apiResult(thisState, true, "");
++            };
++            api["unsetSelectedWeapon"] = [windowManager, menu, apiResult](sol::this_state thisState) {
++                if (menu)
++                    return apiResult(thisState, false, "menu-context");
++                windowManager->unsetSelectedWeapon();
++                return apiResult(thisState, true, "");
++            };
++            api["setSelectedWeapon"] = [windowManager, menu, apiResult](
++                                           sol::this_state thisState, const LObject& item) {
++                if (menu)
++                    return apiResult(thisState, false, "menu-context");
++                windowManager->setSelectedWeapon(item.ptr());
++                return apiResult(thisState, true, "");
++            };
++            api["setSelectedEnchantItem"] = [windowManager, menu, apiResult](
++                                                sol::this_state thisState, const LObject& item) {
++                if (menu)
++                    return apiResult(thisState, false, "menu-context");
++                windowManager->setSelectedEnchantItem(item.ptr());
++                return apiResult(thisState, true, "");
++            };
++            api["setHudPartVisibility"] = [windowManager, menu, apiResult](sol::this_state thisState,
++                                              std::string part, bool visible) {
++                if (menu)
++                    return apiResult(thisState, false, "menu-context");
++                if (part == "hms") windowManager->setHMSVisibility(visible);
++                else if (part == "minimap") windowManager->setMinimapVisibility(visible);
++                else if (part == "weapon") windowManager->setWeaponVisibility(visible);
++                else if (part == "spell") windowManager->setSpellVisibility(visible);
++                else if (part == "sneak") windowManager->setSneakVisibility(visible);
++                else if (part == "drowning") windowManager->setDrowningBarVisibility(visible);
++                else if (part == "crosshair") windowManager->showCrosshair(visible);
++                else if (part == "hud") windowManager->setHudVisibility(visible);
++                else return apiResult(thisState, false, "unknown-part");
++                sol::table res = apiResult(thisState, true, "");
++                res["part"] = part;
++                res["visible"] = visible;
++                res["hudVisible"] = windowManager->isHudVisible();
++                return res;
++            };
++            api["toggleFullHelp"] = [windowManager, menu, apiResult](sol::this_state thisState) {
++                if (menu)
++                    return apiResult(thisState, false, "menu-context");
++                sol::table res = apiResult(thisState, true, "");
++                res["fullHelp"] = windowManager->toggleFullHelp();
++                return res;
++            };
++            api["getControllerState"] = [windowManager, menu, apiResult](sol::this_state thisState) {
++                if (menu)
++                    return apiResult(thisState, false, "menu-context");
++                sol::table res = apiResult(thisState, true, "");
++                res["tooltipVisible"] = windowManager->getControllerTooltipVisible();
++                res["tooltipEnabled"] = windowManager->getControllerTooltipEnabled();
++                res["menuHeight"] = windowManager->getControllerMenuHeight();
++                MWGui::WindowBase* active = windowManager->getActiveControllerWindow();
++                res["hasActiveWindow"] = active != nullptr;
++                if (active)
++                    res["activeWindowId"] = std::string(active->getWindowIdForLua());
++                return res;
++            };
++            api["cycleControllerWindow"] = [windowManager, menu, apiResult](
++                                               sol::this_state thisState, bool next) {
++                if (menu)
++                    return apiResult(thisState, false, "menu-context");
++                windowManager->cycleActiveControllerWindow(next);
++                return apiResult(thisState, true, "");
++            };
++            api["setActiveControllerWindow"] = [windowManager, menu, apiResult](sol::this_state thisState,
++                                                   std::string mode, double index) {
++                if (menu)
++                    return apiResult(thisState, false, "menu-context");
++                const auto it = nameToMode.find(mode);
++                if (it == nameToMode.end() || !std::isfinite(index) || index != std::floor(index)
++                    || index < 0 || index > 1000)
++                    return apiResult(thisState, false, "invalid-args");
++                windowManager->setActiveControllerWindow(it->second, static_cast<std::size_t>(index));
++                return apiResult(thisState, true, "");
++            };
++            api["setControllerTooltipVisible"] = [windowManager, menu, apiResult](
++                                                     sol::this_state thisState, bool visible) {
++                if (menu)
++                    return apiResult(thisState, false, "menu-context");
++                windowManager->setControllerTooltipVisible(visible);
++                return apiResult(thisState, true, "");
++            };
++            api["setControllerTooltipEnabled"] = [windowManager, menu, apiResult](
++                                                     sol::this_state thisState, bool enabled) {
++                if (menu)
++                    return apiResult(thisState, false, "menu-context");
++                windowManager->setControllerTooltipEnabled(enabled);
++                return apiResult(thisState, true, "");
++            };
++            api["restoreControllerTooltips"] = [windowManager, menu, apiResult](sol::this_state thisState) {
++                if (menu)
++                    return apiResult(thisState, false, "menu-context");
++                windowManager->restoreControllerTooltips();
++                return apiResult(thisState, true, "");
++            };
++            api["updateControllerButtonsOverlay"] = [windowManager, menu, apiResult](
++                                                        sol::this_state thisState) {
++                if (menu)
++                    return apiResult(thisState, false, "menu-context");
++                windowManager->updateControllerButtonsOverlay();
++                return apiResult(thisState, true, "");
++            };
++            api["playSound"] = [windowManager, menu, apiResult](sol::this_state thisState, std::string soundId,
++                                   sol::optional<double> volume, sol::optional<double> pitch) {
++                if (menu)
++                    return apiResult(thisState, false, "menu-context");
++                const double vol = volume.value_or(1.0);
++                const double pit = pitch.value_or(1.0);
++                if (soundId.empty() || soundId.size() > 128 || !std::isfinite(vol) || !std::isfinite(pit)
++                    || vol < 0 || vol > 4 || pit <= 0 || pit > 4)
++                    return apiResult(thisState, false, "invalid-args");
++                windowManager->playSound(ESM::RefId::stringRefId(soundId),
++                    static_cast<float>(vol), static_cast<float>(pit));
++                return apiResult(thisState, true, "");
++            };
++            api["showSoulgemDialog"] = [windowManager, menu, apiResult](
++                                           sol::this_state thisState, const LObject& item) {
++                if (menu)
++                    return apiResult(thisState, false, "menu-context");
++                windowManager->showSoulgemDialog(item.ptr());
++                return apiResult(thisState, true, "");
++            };
++            api["setEnemy"] = [windowManager, menu, apiResult](
++                                  sol::this_state thisState, const LObject& actor) {
++                if (menu)
++                    return apiResult(thisState, false, "menu-context");
++                windowManager->setEnemy(actor.ptr());
++                return apiResult(thisState, true, "");
++            };
++            api["watchActor"] = [windowManager, menu, apiResult](
++                                    sol::this_state thisState, const LObject& actor) {
++                if (menu)
++                    return apiResult(thisState, false, "menu-context");
++                windowManager->watchActor(actor.ptr());
++                return apiResult(thisState, true, "");
++            };
++            api["getWatchedActor"] = [windowManager, menu, apiResult](sol::this_state thisState) {
++                if (menu)
++                    return apiResult(thisState, false, "menu-context");
++                sol::table res = apiResult(thisState, true, "");
++                const MWWorld::Ptr watched = windowManager->getWatchedActor();
++                res["hasActor"] = !watched.isEmpty();
++                if (!watched.isEmpty())
++                    res["actor"] = LObject(watched);
++                return res;
++            };
++            api["enableRest"] = [windowManager, menu, apiResult](sol::this_state thisState) {
++                if (menu)
++                    return apiResult(thisState, false, "menu-context");
++                windowManager->enableRest();
++                return apiResult(thisState, true, "");
++            };
++            api["wakeUpPlayer"] = [windowManager, menu, apiResult](sol::this_state thisState) {
++                if (menu)
++                    return apiResult(thisState, false, "menu-context");
++                windowManager->wakeUpPlayer();
++                return apiResult(thisState, true, "");
++            };
++        }
          api["setCursorVisible"] = [luaManager = context.mLuaManager](bool visible) {
              luaManager->addAction(
                  [visible] { MWBase::Environment::get().getWindowManager()->setCursorVisible(visible); });
-@@ -473,6 +553,2165 @@ namespace MWLua
+@@ -473,6 +1046,2178 @@
          // TODO
          // api["_showMouseCursor"] = [](bool) {};
  
@@ -4284,6 +5012,7 @@ index ca23f4c..5d84a33 100644
 +            res["reason"] = r.mReason;
 +            res["generation"] = static_cast<double>(r.mGeneration);
 +            res["count"] = static_cast<double>(r.mCount);
++            res["unequipped"] = r.mUnequipped;
 +            return res;
 +        };
 +        // Lua numbers are doubles: generations must stay exactly representable.
@@ -4327,10 +5056,12 @@ index ca23f4c..5d84a33 100644
 +                auto object = options.get<sol::optional<LObject>>("object");
 +                auto item = options.get<sol::optional<LObject>>("item");
 +                auto count = options.get<sol::optional<double>>("count");
++                auto allowEquipped = options.get<sol::optional<bool>>("allowEquipped");
 +                if (!object.has_value() || !item.has_value() || !validInt(count, 1, 2147483647)) // gold stacks can exceed 1e6; stack count still gates
 +                    return dragResult(thisState, { false, "invalid-args", 0, 0 });
 +                return dragResult(thisState,
-+                    drag->startDragFromLua(object->ptr(), item->ptr(), static_cast<std::size_t>(*count)));
++                    drag->startDragFromLua(object->ptr(), item->ptr(), static_cast<std::size_t>(*count),
++                        allowEquipped.value_or(false)));
 +            }
 +            catch (...)
 +            {
@@ -4982,13 +5713,20 @@ index ca23f4c..5d84a33 100644
 +                    { "craftingCheckTransfer", 1 },
 +                    { "borrowAdjust", 1 }, { "dollRect", 1 },
 +                    { "paperdollPreview", 1 },
-+                    { "mannequinPreview", 1 } }));
++                    { "mannequinPreview", 1 },
++                    { "vanillaItemFilter", 1 }, { "mapState", 1 },
++                    { "dialogueState", 1 }, { "journalState", 1 },
++                    { "serviceModes", 1 }, { "countDialog", 1 },
++                    { "equippedDrag", 1 }, { "controllerState", 1 },
++                    { "characterSheet", 1 }, { "hudState", 1 },
++                    { "quickKeyState", 1 }, { "audioSound", 1 },
++                    { "windowState", 1 } }));
 +        api["SURFACE"] = LuaUtil::makeStrictReadOnly(
 +            LuaUtil::tableFromPairs<std::string, std::string>(lua,
 +                { { "Inventory", "Inventory" }, { "Stats", "Stats" }, { "Map", "Map" },
 +                    { "Magic", "Magic" }, { "Container", "Container" },
 +                    { "Companion", "Companion" }, { "Trade", "Trade" },
-+                    { "Dialogue", "Dialogue" }, { "Book", "Book" }, { "Scroll", "Scroll" },
++                    { "Dialogue", "Dialogue" }, { "Journal", "Journal" }, { "Book", "Book" }, { "Scroll", "Scroll" },
 +                    { "CountDialog", "CountDialog" },
 +                    { "ConfirmationDialog", "ConfirmationDialog" },
 +                    { "Settings", "Settings" }, { "Console", "Console" },
@@ -5001,7 +5739,7 @@ index ca23f4c..5d84a33 100644
 +                    { "Travel", "Travel" }, { "InteractiveMessageBox", "InteractiveMessageBox" },
 +                    { "MessageBox", "MessageBox" }, { "ItemSelection", "ItemSelection" },
 +                    { "SoulGemDialog", "SoulGemDialog" }, { "TextInputDialog", "TextInputDialog" },
-+                    { "RaceDialog", "RaceDialog" }, { "BirthDialog", "BirthDialog" },
++                    { "NameDialog", "NameDialog" }, { "RaceDialog", "RaceDialog" }, { "BirthDialog", "BirthDialog" },
 +                    { "ClassChoiceDialog", "ClassChoiceDialog" },
 +                    { "ClassGenerateDialog", "ClassGenerateDialog" },
 +                    { "ClassPickDialog", "ClassPickDialog" },
@@ -5077,7 +5815,8 @@ index ca23f4c..5d84a33 100644
 +                { "inventory", "Inventory" }, { "stats", "Stats" }, { "map", "Map" },
 +                { "magic", "Magic" }, { "container", "Container" },
 +                { "companion", "Companion" }, { "barter", "Trade" },
-+                { "dialogue", "Dialogue" }, { "book", "Book" }, { "scroll", "Scroll" },
++                { "dialogue", "Dialogue" }, { "journal", "Journal" },
++                { "JournalWindow", "Journal" }, { "book", "Book" }, { "scroll", "Scroll" },
 +                { "count", "CountDialog" }, { "confirmation", "ConfirmationDialog" },
 +                { "settings", "Settings" }, { "console", "Console" },
 +                { "quickkeys", "QuickKeys" }, { "wait", "WaitDialog" },
@@ -5086,7 +5825,7 @@ index ca23f4c..5d84a33 100644
 +                { "merchant-repair", "MerchantRepair" }, { "recharge", "Recharge" },
 +                { "repair", "Repair" }, { "spell-buying", "SpellBuying" },
 +                { "spell-creation", "SpellCreationDialog" }, { "training", "Training" },
-+                { "travel", "Travel" }, { "name", "RaceDialog" }, { "race", "RaceDialog" },
++                { "travel", "Travel" }, { "name", "NameDialog" }, { "race", "RaceDialog" },
 +                { "birth", "BirthDialog" }, { "class", "ClassChoiceDialog" },
 +                { "class-generate", "ClassGenerateDialog" }, { "class-pick", "ClassPickDialog" },
 +                { "class-create", "ClassCreateDialog" }, { "review", "ReviewDialog" },
@@ -5692,7 +6431,8 @@ index ca23f4c..5d84a33 100644
 +        // for IE back-compat; these names take Claude arguments.
 +        api["startDragQueued"] = [windowManager, menu, queueRequest, dragQueuedResult](
 +                                     sol::object from, sol::object item, sol::optional<double> count,
-+                                     sol::optional<sol::object> callback) {
++                                     sol::optional<sol::object> callback,
++                                     sol::optional<bool> allowEquipped) {
 +            if (menu || !from.is<LObject>() || !item.is<LObject>())
 +                throw std::logic_error("startDrag: from/item GameObject expected");
 +            const double n = count.value_or(1);
@@ -5700,13 +6440,14 @@ index ca23f4c..5d84a33 100644
 +                throw std::logic_error("startDrag: count must be positive integer");
 +            MWWorld::Ptr fromPtr = from.as<LObject>().ptr();
 +            MWWorld::Ptr itemPtr = item.as<LObject>().ptr();
++            const bool allowEq = allowEquipped.value_or(false);
 +            return queueRequest(callback.value_or(sol::object()),
-+                [windowManager, fromPtr, itemPtr, n, dragQueuedResult]() {
++                [windowManager, fromPtr, itemPtr, n, allowEq, dragQueuedResult]() {
 +                    MWGui::DragAndDrop* drag = windowManager->getDragAndDrop();
 +                    if (!drag)
 +                        return QueuedState::Result{ true, false, "mode", 0, 0, -1 };
-+                    return dragQueuedResult(
-+                        drag->startDragFromLua(fromPtr, itemPtr, static_cast<std::size_t>(n)));
++                    return dragQueuedResult(drag->startDragFromLua(
++                        fromPtr, itemPtr, static_cast<std::size_t>(n), allowEq));
 +                });
 +        };
 +        api["completeDragQueued"] = [windowManager, menu, queueRequest, dragQueuedResult, validId](
@@ -6437,10 +7178,16 @@ index ca23f4c..5d84a33 100644
      }
  
 diff --git a/apps/openmw/mwlua/worldbindings.cpp b/apps/openmw/mwlua/worldbindings.cpp
-index 0606c5f..b1d5362 100644
 --- a/apps/openmw/mwlua/worldbindings.cpp
 +++ b/apps/openmw/mwlua/worldbindings.cpp
-@@ -26,6 +26,7 @@
+@@ -1,4 +1,6 @@
+ #include "worldbindings.hpp"
++
++#include <cmath>
+ 
+ #include <components/esm3/loadacti.hpp>
+ #include <components/esm3/loadalch.hpp>
+@@ -26,6 +28,7 @@
  #include "../mwbase/statemanager.hpp"
  #include "../mwbase/windowmanager.hpp"
  #include "../mwbase/world.hpp"
@@ -6448,7 +7195,7 @@ index 0606c5f..b1d5362 100644
  #include "../mwworld/action.hpp"
  #include "../mwworld/class.hpp"
  #include "../mwworld/datetimemanager.hpp"
-@@ -163,6 +164,15 @@ namespace MWLua
+@@ -163,6 +166,15 @@
          addWorldTimeBindings(api, context);
          addCellGetters(api, context);
          api["mwscript"] = initMWScriptBindings(context);
@@ -6464,11 +7211,168 @@ index 0606c5f..b1d5362 100644
  
          ObjectLists* objectLists = context.mObjectLists;
          api["activeActors"] = GObjectList{ objectLists->getActorsInScene() };
+@@ -325,6 +337,157 @@
+                 "_runStandardUseAction");
+         };
+ 
++
++        // Exhaustive API-only successor (opt-in; no call = vanilla).
++        // Only evidenced MWBase::World / MWWorld::Class virtuals.
++        {
++            auto worldResult = [](sol::this_state thisState, bool ok, const std::string& reason) {
++                sol::table res(thisState, sol::create);
++                res["ok"] = ok;
++                res["reason"] = reason;
++                return res;
++            };
++            api["getWeatherState"] = [worldResult](sol::this_state thisState) {
++                try
++                {
++                    auto* world = MWBase::Environment::get().getWorld();
++                    sol::table res = worldResult(thisState, true, "");
++                    res["currentScriptId"] = world->getCurrentWeatherScriptId();
++                    res["nextScriptId"] = world->getNextWeatherScriptId();
++                    res["transition"] = static_cast<double>(world->getWeatherTransition());
++                    res["inStorm"] = world->isInStorm();
++                    const osg::Vec3f dir = world->getStormDirection();
++                    sol::table direction(thisState, sol::create);
++                    direction["x"] = static_cast<double>(dir.x());
++                    direction["y"] = static_cast<double>(dir.y());
++                    direction["z"] = static_cast<double>(dir.z());
++                    res["stormDirection"] = direction;
++                    res["nightDayMode"] = static_cast<double>(world->getNightDayMode());
++                    res["masserPhase"] = world->getMasserPhase();
++                    res["secundaPhase"] = world->getSecundaPhase();
++                    return res;
++                }
++                catch (...) { return worldResult(thisState, false, "exception"); }
++            };
++            api["changeWeather"] = [worldResult](sol::this_state thisState, std::string region,
++                                       std::string weatherId) {
++                if (region.empty() || region.size() > 128 || weatherId.empty() || weatherId.size() > 128)
++                    return worldResult(thisState, false, "invalid-args");
++                try
++                {
++                    MWBase::Environment::get().getWorld()->changeWeather(
++                        ESM::RefId::deserializeText(region), ESM::RefId::deserializeText(weatherId));
++                    return worldResult(thisState, true, "");
++                }
++                catch (...) { return worldResult(thisState, false, "exception"); }
++            };
++            api["toggleSky"] = [worldResult](sol::this_state thisState) {
++                try
++                {
++                    sol::table res = worldResult(thisState, true, "");
++                    res["sky"] = MWBase::Environment::get().getWorld()->toggleSky();
++                    return res;
++                }
++                catch (...) { return worldResult(thisState, false, "exception"); }
++            };
++            api["updateDialogueGlobals"] = [worldResult](sol::this_state thisState) {
++                try
++                {
++                    MWBase::Environment::get().getWorld()->updateDialogueGlobals();
++                    return worldResult(thisState, true, "");
++                }
++                catch (...) { return worldResult(thisState, false, "exception"); }
++            };
++            api["confiscateStolenItems"] = [worldResult](sol::this_state thisState, const GObject& actor) {
++                try
++                {
++                    MWBase::Environment::get().getWorld()->confiscateStolenItems(actor.ptr());
++                    return worldResult(thisState, true, "");
++                }
++                catch (...) { return worldResult(thisState, false, "exception"); }
++            };
++            api["goToJail"] = [worldResult](sol::this_state thisState) {
++                try
++                {
++                    MWBase::Environment::get().getWorld()->goToJail();
++                    return worldResult(thisState, true, "");
++                }
++                catch (...) { return worldResult(thisState, false, "exception"); }
++            };
++            api["castSpell"] = [worldResult](sol::this_state thisState, const GObject& actor,
++                                    sol::optional<bool> scripted) {
++                try
++                {
++                    MWBase::Environment::get().getWorld()->castSpell(actor.ptr(), scripted.value_or(false));
++                    return worldResult(thisState, true, "");
++                }
++                catch (...) { return worldResult(thisState, false, "exception"); }
++            };
++            api["breakInvisibility"] = [worldResult](sol::this_state thisState, const GObject& actor) {
++                try
++                {
++                    MWBase::Environment::get().getWorld()->breakInvisibility(actor.ptr());
++                    return worldResult(thisState, true, "");
++                }
++                catch (...) { return worldResult(thisState, false, "exception"); }
++            };
++            api["spawnRandomCreature"] = [worldResult](sol::this_state thisState, std::string listId) {
++                if (listId.empty() || listId.size() > 128)
++                    return worldResult(thisState, false, "invalid-args");
++                try
++                {
++                    MWBase::Environment::get().getWorld()->spawnRandomCreature(
++                        ESM::RefId::deserializeText(listId));
++                    return worldResult(thisState, true, "");
++                }
++                catch (...) { return worldResult(thisState, false, "exception"); }
++            };
++            api["getActorInfo"] = [worldResult](sol::this_state thisState, const GObject& actor) {
++                try
++                {
++                    const MWWorld::Ptr ptr = actor.ptr();
++                    sol::table res = worldResult(thisState, true, "");
++                    res["armorRating"] = static_cast<double>(ptr.getClass().getArmorRating(ptr, true));
++                    res["encumbrance"] = static_cast<double>(ptr.getClass().getEncumbrance(ptr));
++                    res["services"] = ptr.getClass().getServices(ptr);
++                    res["baseGold"] = ptr.getClass().getBaseGold(ptr);
++                    res["baseFightRating"] = ptr.getClass().getBaseFightRating(ptr);
++                    res["hasPrimaryFaction"] = !ptr.getClass().getPrimaryFaction(ptr).empty();
++                    res["primaryFactionRank"] = ptr.getClass().getPrimaryFactionRank(ptr);
++                    return res;
++                }
++                catch (...) { return worldResult(thisState, false, "exception"); }
++            };
++            api["getActorSkill"] = [worldResult](sol::this_state thisState, const GObject& actor,
++                                       std::string skillId) {
++                if (skillId.empty() || skillId.size() > 128)
++                    return worldResult(thisState, false, "invalid-args");
++                try
++                {
++                    const MWWorld::Ptr ptr = actor.ptr();
++                    sol::table res = worldResult(thisState, true, "");
++                    res["skill"] = static_cast<double>(
++                        ptr.getClass().getSkill(ptr, ESM::RefId::deserializeText(skillId)));
++                    return res;
++                }
++                catch (...) { return worldResult(thisState, false, "exception"); }
++            };
++            api["canSellToServices"] = [worldResult](sol::this_state thisState, const GObject& item,
++                                           double services) {
++                if (!std::isfinite(services) || services != std::floor(services) || services < 0
++                    || services > 2147483647.0)
++                    return worldResult(thisState, false, "invalid-args");
++                try
++                {
++                    const MWWorld::Ptr ptr = item.ptr();
++                    sol::table res = worldResult(thisState, true, "");
++                    res["canSell"] = ptr.getClass().canSell(ptr, static_cast<int>(services));
++                    return res;
++                }
++                catch (...) { return worldResult(thisState, false, "exception"); }
++            };
++        }
++
+         api["vfx"] = initWorldVfxBindings(context);
+ 
+         return LuaUtil::makeReadOnly(api);
 diff --git a/components/lua_ui/image.cpp b/components/lua_ui/image.cpp
-index c55194b..634f214 100644
 --- a/components/lua_ui/image.cpp
 +++ b/components/lua_ui/image.cpp
-@@ -44,18 +44,26 @@ namespace LuaUi
+@@ -44,18 +44,26 @@
          deleteAllItems();
          TextureResource* resource = propertyValue<TextureResource*>("resource", nullptr);
          MyGUI::IntCoord atlasCoord;
@@ -6497,7 +7401,7 @@ index c55194b..634f214 100644
          MyGUI::IntSize textureSize;
          if (texture != nullptr)
              textureSize = MyGUI::IntSize(texture->getWidth(), texture->getHeight());
-@@ -78,6 +86,19 @@ namespace LuaUi
+@@ -78,6 +86,19 @@
          // the TileRect's internal drawing area, so invoke the MyGUI hook explicitly to
          // recalculate the padded rectangle and refresh the tiled image
          mTileRect->_setAlign(widget()->getSize());
@@ -6518,10 +7422,9 @@ index c55194b..634f214 100644
  
      const std::vector<std::string_view>& LuaImage::allUsedProperties() const
 diff --git a/components/lua_ui/resources.hpp b/components/lua_ui/resources.hpp
-index 54a6d39..0e68135 100644
 --- a/components/lua_ui/resources.hpp
 +++ b/components/lua_ui/resources.hpp
-@@ -18,6 +18,11 @@ namespace VFS
+@@ -18,6 +18,11 @@
      class Manager;
  }
  
@@ -6533,7 +7436,7 @@ index 54a6d39..0e68135 100644
  namespace LuaUi
  {
      struct TextureData
-@@ -25,6 +30,11 @@ namespace LuaUi
+@@ -25,6 +30,11 @@
          VFS::Path::Normalized mPath;
          osg::Vec2f mOffset;
          osg::Vec2f mSize;
@@ -6545,7 +7448,7 @@ index 54a6d39..0e68135 100644
      };
  
      // will have more/different data when automated atlasing is supported
-@@ -60,7 +70,34 @@ namespace LuaUi
+@@ -60,7 +70,34 @@
      public:
          std::shared_ptr<TextureResource> registerTexture(TextureData data)
          {
@@ -6580,7 +7483,7 @@ index 54a6d39..0e68135 100644
              list.push_back(std::make_shared<TextureResource>(std::move(data)));
              return list.back();
          }
-@@ -121,6 +158,15 @@ namespace LuaUi
+@@ -121,6 +158,15 @@
              mCursors.clear();
          }
  
@@ -6597,10 +7500,9 @@ index 54a6d39..0e68135 100644
          {
              mTextures.clear();
 diff --git a/files/lua_api/openmw/ui.lua b/files/lua_api/openmw/ui.lua
-index b603817..f484991 100644
 --- a/files/lua_api/openmw/ui.lua
 +++ b/files/lua_api/openmw/ui.lua
-@@ -26,10 +26,21 @@
+@@ -26,8 +26,19 @@
  -- @function [parent=#ui] setCursorPosition
  -- @param openmw.util#Vector2 position
  
@@ -6609,8 +7511,8 @@ index b603817..f484991 100644
 +-- position, not the last Lua mouseMove event, so it keeps moving
 +-- over vanilla windows that deliver no mouseMove to Lua widgets.
  -- @function [parent=#ui] getCursorPosition
- -- @return openmw.util#Vector2
- 
++-- @return openmw.util#Vector2
++
 +--- Return the cursor position in Lua UI units: same space as
 +-- getSurfaces rects, hitTest input and mouseMove e.position
 +-- (getCursorPosition pixels divided by the GUI scaling factor).
@@ -6618,16 +7520,13 @@ index b603817..f484991 100644
 +-- gate on API revision. Older builds: getCursorPosition() /
 +-- getViewport().scale gives the same UI-unit position.
 +-- @function [parent=#ui] getCursorPositionUi
-+-- @return openmw.util#Vector2
-+
+ -- @return openmw.util#Vector2
+ 
  --- Set whether the mouse cursor is visible.
- -- @function [parent=#ui] setCursorVisible
- -- @param #boolean visible
-@@ -386,6 +397,96 @@
- -- @field openmw.util#Vector2 offset Offset of this resource in the texture. (0, 0) by default
+@@ -387,6 +398,96 @@
  -- @field openmw.util#Vector2 size Size of the resource in the texture. (0, 0) by default. 0 means the whole texture size is used.
  
-+---
+ ---
 +-- Drag bridge (downstream API revision 169; feature-detect these functions).
 +-- getDraggedItem() -> {active, item, count, generation, source, sourceKind, startedByLua, bound}
 +-- startDrag{object, item, count} -> {ok, reason, generation, count}; bound items
@@ -6717,10 +7616,11 @@ index b603817..f484991 100644
 +-- @param #number y
 +-- @return #table {ok, inside, name, modal, mode, layer, layerIndex, zOrder, generation, reason}
 +
- ---
++---
  -- Register a hardware cursor backed by a texture in the virtual filesystem. Use the result as a widget's `props.cursor`, or pass it to @{#(ui).setCursor} to override all widget cursors.
  -- Registering the same name again replaces the cursor in the current Lua context (MENU or PLAYER), including for existing widgets and overrides.
-@@ -430,3 +531,232 @@
+ -- Cursor resources compare equal when their names and Lua contexts match.
+@@ -430,3 +531,366 @@
  -- @field #number rotation Optional clockwise rotation in radians (0 by default). The hotspot is specified in the final rotated cursor canvas - rotation does not enlarge that canvas.
  
  return nil
@@ -6949,7 +7849,141 @@ index b603817..f484991 100644
 +-- @return #table {ok, hasProfit, profit, reason}
 +-- Service surfaces (Alchemy/EnchantingDialog/Repair/Recharge/
 +-- SpellBuying/Training/Travel/Dialogue/Book/Scroll/CountDialog)
-+-- are reported in getSurfaces/hitTest with canonical SURFACE ids;
-+-- their operations are not provided by this API (registry only),
-+-- replaceable=false for them. Modal hitTest returns
-+-- kind='blocked', reason='modal' with the modal surface.
++-- are reported in getSurfaces/hitTest; explicit adds guarantee
++-- Map/Dialogue/Book/Scroll/CountDialog/QuickKeys/Journal ids,
++-- other service ids come via the mode loop and their canonical
++-- mapping is unproven upstream. Operating non-barter service
++-- windows is not provided (registry/mode-open only), except the
++-- count dialog below. replaceable=false for them. Modal hitTest
++-- returns kind='blocked', reason='modal' with the modal surface.
++--
++-- Exhaustive API-only successor (opt-in; no call = vanilla).
++-- Capabilities: vanillaItemFilter, mapState, dialogueState,
++-- journalState, serviceModes, countDialog, equippedDrag,
++-- controllerState, characterSheet, hudState, quickKeyState,
++-- audioSound, windowState. All return {ok, reason, ...};
++-- menu context refuses with reason='menu-context'.
++-- @function [parent=#ui] getUiModeState
++-- @return #table {ok, reason, mode, stack, isGuiMode, isConsoleMode,
++--   journalAllowed, restEnabled, playerSleeping, fullHelp,
++--   savingAllowed, messagesCount, version}
++-- @function [parent=#ui] containsUiMode
++-- @param #string mode mode name (Interface, Journal, Dialogue, ...)
++-- @return #table {ok, reason, contains, mode}
++-- @function [parent=#ui] exitCurrentGuiMode
++-- @function [parent=#ui] removeUiMode
++-- @param #string mode
++-- @function [parent=#ui] toggleGuiWindow
++-- @param #string name map|inventory|magic|stats
++-- @function [parent=#ui] setGuiWindowForceHidden
++-- @param #string name map|inventory|magic|stats
++-- @param #boolean hidden
++-- @function [parent=#ui] allowGuiWindow
++-- @param #string name map|inventory|magic|stats
++-- @function [parent=#ui] disallowAllGuiWindows
++-- @function [parent=#ui] isGuiWindowAllowed
++-- @param #string name map|inventory|magic|stats
++-- @return #table {ok, reason, allowed}
++-- @function [parent=#ui] pinGuiWindow
++-- @param #string name map|inventory|magic|stats
++-- @function [parent=#ui] setWindowPinned
++-- @param #string name inventory|stats|map|magic
++-- @param #boolean pinned
++-- @return #table {ok, reason, pinned}
++-- @function [parent=#ui] getWindowPinned
++-- @param #string name inventory|stats|map|magic
++-- @return #table {ok, reason, pinned}
++-- @function [parent=#ui] toggleFogOfWar
++-- @return #table {ok, reason, fog} resulting HUD fog state
++-- @function [parent=#ui] addVisitedLocation
++-- @param #string name
++-- @param #number x cell grid x
++-- @param #number y cell grid y
++-- @function [parent=#ui] getMapState
++-- @return #table {ok, reason, markerCount, mapPinned, journalAllowed}
++--   Marker create/edit/notes/quest pins are NOT provided
++--   (mapwindow/CustomMarker source absent); count/clear only.
++-- @function [parent=#ui] clearCustomMarkers
++-- @function [parent=#ui] setVanillaItemFilter
++-- @param #table options {window='inventory'|'container'|'companion'|
++--   'trade', category=0..255, filter=0..511, nameFilter, effectFilter,
++--   apparatusType, sortByType} only given fields applied; vanilla
++--   category bits Weapon=2 Apparel=4 Misc=8 Magic=16 All=255;
++--   filter bits OnlyIngredients=1 Enchanted=2 Enchantable=4
++--   ChargedSoulstones=8 Usable=16 Repairable=32 Rechargable=64
++--   RepairTools=128 AlchemyTools=256. No getters exist: result
++--   echoes applied values + itemCount. Track your own sets.
++-- @return #table {ok, reason, window, itemCount, ...applied}
++-- @function [parent=#ui] openCountDialog
++-- @param #table options {name, message='#{sTake}', count,
++--   callback=function(chosen) end} OK only; no cancel event;
++--   refuses 'count-dialog-busy' while already visible.
++-- @function [parent=#ui] updateActivatedQuickKey
++--   Quickkey assignment get/set is NOT provided (quickkeysmenu
++--   source absent); activateQuickKey + this update only.
++-- @function [parent=#ui] cycleSpell
++-- @param #boolean next
++-- @function [parent=#ui] cycleWeapon
++-- @param #boolean next
++-- @function [parent=#ui] updateSpellWindow
++-- @function [parent=#ui] getSelectedState
++-- @return #table {ok, reason, hasSpell, hasWeapon, hasEnchantItem,
++--   weapon?, enchantItem?} spell id not returned (no evidenced
++--   RefId-to-string conversion in subset).
++-- @function [parent=#ui] setSelectedSpell
++-- @param #string spellId
++-- @param #number chance optional 0..100, default 100
++-- @function [parent=#ui] unsetSelectedSpell
++-- @function [parent=#ui] unsetSelectedWeapon
++-- @function [parent=#ui] setSelectedWeapon
++-- @param #GameObject item
++-- @function [parent=#ui] setSelectedEnchantItem
++-- @param #GameObject item
++-- @function [parent=#ui] setHudPartVisibility
++-- @param #string part hms|minimap|weapon|spell|sneak|drowning|
++--   crosshair|hud
++-- @param #boolean visible
++-- @function [parent=#ui] toggleFullHelp
++-- @return #table {ok, reason, fullHelp}
++-- @function [parent=#ui] getControllerState
++-- @return #table {ok, reason, tooltipVisible, tooltipEnabled,
++--   menuHeight, hasActiveWindow, activeWindowId?}
++-- @function [parent=#ui] cycleControllerWindow
++-- @param #boolean next (vanilla gate: controller menus)
++-- @function [parent=#ui] setActiveControllerWindow
++-- @param #string mode
++-- @param #number index
++-- @function [parent=#ui] setControllerTooltipVisible
++-- @param #boolean visible
++-- @function [parent=#ui] setControllerTooltipEnabled
++-- @param #boolean enabled
++-- @function [parent=#ui] restoreControllerTooltips
++-- @function [parent=#ui] updateControllerButtonsOverlay
++-- @function [parent=#ui] playSound
++-- @param #string soundId
++-- @param #number volume optional 0..4 default 1
++-- @param #number pitch optional >0..4 default 1
++-- @function [parent=#ui] showSoulgemDialog
++-- @param #GameObject item
++-- @function [parent=#ui] setEnemy
++-- @param #GameObject actor
++-- @function [parent=#ui] watchActor
++-- @param #GameObject actor
++-- @function [parent=#ui] getWatchedActor
++-- @return #table {ok, reason, hasActor, actor?}
++-- @function [parent=#ui] enableRest
++-- @function [parent=#ui] wakeUpPlayer
++-- startDrag options gain allowEquipped (default false): player
++-- source only, unequips exact count first (vanilla parity),
++-- result.unequipped reports it; companion/container equipped
++-- always refuses 'equipped'. SURFACE gains Journal + NameDialog;
++-- surfaceId maps journal/JournalWindow -> Journal, name ->
++-- NameDialog (was RaceDialog).
++-- openmw.world gains (same {ok,reason} shape): getWeatherState,
++-- changeWeather(region, weatherId), toggleSky,
++-- updateDialogueGlobals, confiscateStolenItems(actor), goToJail,
++-- castSpell(actor, scripted?), breakInvisibility(actor),
++-- spawnRandomCreature(listId), getActorInfo(actor) {armorRating,
++-- encumbrance, services, baseGold, baseFightRating,
++-- hasPrimaryFaction, primaryFactionRank}, getActorSkill(actor,
++-- skillId), canSellToServices(item, services).

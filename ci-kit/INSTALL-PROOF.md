@@ -1,8 +1,8 @@
-# Install + proof rev172 exhaustive API successor (side-by-side, copied save only)
+# Install + proof rev173 exhaustive API successor (side-by-side, copied save only)
 Never overwrite Jack's install. Rollback = delete copy folder, restore ff28ba66 build 53034060859 + Lua d32853a3 + recorded settings.
 1. Download single `openmw-ie-<run_id>-<attempt>` artifact, unzip once.
    CI-ID.txt must show openmw_rev f5641620fc052991563a42dc4b79923d0ebf1097
-   and patch_sha256 a3cd16bf56543b6230bad38a04f425b61fdc085cdc85befd2b3a6af679cf2cf6.
+   and patch_sha256 104c9ccf07d7a259eb6f67e9a7582b34ca9d3eba8e6285143555d0aa4e22f9f5.
    Mismatch = stop, report exact, do not install.
 2. Duplicate Jack's OpenMW folder as `OpenMW-IE-test-<run_id>`.
    Copy flat artifact openmw.exe/*.dll/osgPlugins-* in, replace all;

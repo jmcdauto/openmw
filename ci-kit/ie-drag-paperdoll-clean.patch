@@ -5,7 +5,7 @@ diff --git a/CHANGELOG.md b/CHANGELOG.md
  0.52.0
  ------
 +
-+    Feature: Lua exhaustive API-only successor revision 172 (vanilla sort/search/filter, map fog/visited/markers, journal/dialogue/service/count/controller/HUD/window state, equipped drag opt-in, world weather/actor info; defaults vanilla)
++    Feature: Lua exhaustive API-only successor revision 173 (vanilla sort/search/filter, map fog/visited/markers, journal/dialogue/service/count/controller/HUD/window state, equipped drag opt-in, world weather/actor info; defaults vanilla)
 +
 +    Feature: Lua UI drag bridge (getDraggedItem/startDrag/completeDrag/cancelDrag, mandatory generation, opened-object legitimacy) and character preview (getCharacterPreview/activateCharacterPreview); downstream API revision 171 (feature-detect, do not assume upstream numbering); vanilla-inventory capture (setVanillaInventoryCapture/pollVanillaInventoryClick: barter sell + container/companion Alt-transfer clicks queue for Lua, no engine borrow/drop) and book/scroll fit-to-screen (Take/Close on-screen); vanilla window rects (getVanillaWindowRects/isPointerOverVanillaWindow: exact all-GuiMode + modal geometry for Lua pointer exclusion) and character preview rect (getCharacterPreviewRect)
  
@@ -33,7 +33,7 @@ diff --git a/CMakeLists.txt b/CMakeLists.txt
  set(OPENMW_VERSION_MINOR 52)
  set(OPENMW_VERSION_RELEASE 0)
 -set(OPENMW_LUA_API_REVISION 167)
-+set(OPENMW_LUA_API_REVISION 172) # downstream: 168 drag bridge, 169 character preview, 170 vanilla-inventory capture + book/scroll fit, 171 vanilla window rects + character preview rect, 172 exhaustive API-only successor (vanilla filter, map/journal/dialogue/service/count/controller/HUD/window/world state, equipped drag)
++set(OPENMW_LUA_API_REVISION 173) # downstream: 168 drag bridge, 169 character preview, 170 vanilla-inventory capture + book/scroll fit, 171 vanilla window rects + character preview rect, 173 exhaustive API-only successor (172 + CI#26 NotNullPtr compile fix) (vanilla filter, map/journal/dialogue/service/count/controller/HUD/window/world state, equipped drag)
  set(OPENMW_POSTPROCESSING_API_REVISION 5)
  
  set(OPENMW_VERSION_COMMITHASH "")
@@ -7228,7 +7228,7 @@ diff --git a/apps/openmw/mwlua/worldbindings.cpp b/apps/openmw/mwlua/worldbindin
 +            api["getWeatherState"] = [worldResult](sol::this_state thisState) {
 +                try
 +                {
-+                    auto* world = MWBase::Environment::get().getWorld();
++                    Misc::NotNullPtr<MWBase::World> world = MWBase::Environment::get().getWorld();
 +                    sol::table res = worldResult(thisState, true, "");
 +                    res["currentScriptId"] = world->getCurrentWeatherScriptId();
 +                    res["nextScriptId"] = world->getNextWeatherScriptId();

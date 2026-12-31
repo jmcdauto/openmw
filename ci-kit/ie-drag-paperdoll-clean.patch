@@ -1808,7 +1808,7 @@ index 636d3be..7eac7e8 100644
      protected:
          MWWorld::Ptr addItem(const ItemStack& item, size_t count, bool allowAutoEquip = true) override;
 diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventorywindow.cpp
-index 5553d63..510aed3 100644
+index 5553d63..226c572 100644
 --- a/apps/openmw/mwgui/inventorywindow.cpp
 +++ b/apps/openmw/mwgui/inventorywindow.cpp
 @@ -1,5 +1,6 @@
@@ -2186,7 +2186,7 @@ index 5553d63..510aed3 100644
      }
  
      void InventoryWindow::onInventoryUpdate(const MWWorld::Ptr& ptr)
-@@ -1126,4 +1350,1086 @@ namespace MWGui
+@@ -1126,4 +1350,1090 @@ namespace MWGui
          mItemView->setActiveControllerWindow(active);
          WindowBase::setActiveControllerWindow(active);
      }
@@ -3107,11 +3107,15 @@ index 5553d63..510aed3 100644
 +            }
 +            const int balanceBefore = trade->mCurrentBalance;
 +            const std::size_t borrowedBefore = mTradeModel ? mTradeModel->getItemsBorrowedFromUs().size() : 0;
++            const std::size_t merchantBorrowedBefore
++                = trade->mTradeModel ? trade->mTradeModel->getItemsBorrowedFromUs().size() : 0;
 +            trade->submitForLua(); // vanilla Offer: haggle/refusal inside
 +            ++mBarterRevision;
 +            if (mTrading && trade->mCurrentBalance == balanceBefore
 +                && (mTradeModel ? mTradeModel->getItemsBorrowedFromUs().size() : 0) == borrowedBefore
-+                && borrowedBefore > 0)
++                && (trade->mTradeModel ? trade->mTradeModel->getItemsBorrowedFromUs().size() : 0)
++                    == merchantBorrowedBefore
++                && (borrowedBefore > 0 || merchantBorrowedBefore > 0 || balanceBefore != 0))
 +            {
 +                r.mOk = false;
 +                r.mReason = "offer-rejected"; // haggle refusal, session stays open
@@ -3634,7 +3638,7 @@ index 3322f4c..2709d07 100644
          bool onControllerButtonEvent(const SDL_ControllerButtonEvent& arg) override;
          void setActiveControllerWindow(bool active) override;
 diff --git a/apps/openmw/mwgui/windowmanagerimp.cpp b/apps/openmw/mwgui/windowmanagerimp.cpp
-index 2c27ece..958ced3 100644
+index 2c27ece..ce34e65 100644
 --- a/apps/openmw/mwgui/windowmanagerimp.cpp
 +++ b/apps/openmw/mwgui/windowmanagerimp.cpp
 @@ -190,6 +190,7 @@ namespace MWGui
@@ -3764,7 +3768,7 @@ index 2c27ece..958ced3 100644
          std::vector<GuiMode>::iterator it = mGuiModes.begin();
          while (it != mGuiModes.end())
          {
-@@ -1667,6 +1734,147 @@ namespace MWGui
+@@ -1667,6 +1734,163 @@ namespace MWGui
      {
          return mGuiModeStates[mode].mWindows;
      }
@@ -3782,13 +3786,18 @@ index 2c27ece..958ced3 100644
 +        // message boxes). Future modes/windows registered in
 +        // mGuiModeStates are included automatically. Geometry is
 +        // main-widget absolute rect; whole window excludes.
-+        // HUD/minimap/faders/overlays deliberately excluded: not
-+        // modal, must not block pickup. Read-only; inert without IE.
++        // HUD surfaces are reported for completeness (kind="hud",
++        // visible as-is) but are never blocking: allowed=false, so
++        // hitTest/isPointerOverVanillaWindow and Lua exclusion
++        // checks keyed on visible+allowed skip them and empty
++        // space still resolves to world. Their aggregate rects
++        // must not block pickup. Read-only; inert without IE.
 +        const MyGUI::IntSize viewSize = MyGUI::RenderManager::getInstance().getViewSize();
-+        struct Entry { std::string name; std::string mode; WindowBase* window; };
++        struct Entry { std::string name; std::string mode; std::string kind; WindowBase* window; };
 +        std::vector<Entry> windows;
 +        auto add = [&windows](const std::string& name, WindowBase* window,
-+                              const std::string& mode = "overlay") {
++                              const std::string& mode = "overlay",
++                              const std::string& kind = "vanilla") {
 +            if (!window)
 +                return;
 +            for (auto& e : windows)
@@ -3796,9 +3805,11 @@ index 2c27ece..958ced3 100644
 +                {
 +                    if (e.mode == "overlay" && mode != "overlay")
 +                        e.mode = mode;
++                    if (kind == "hud")
++                        e.kind = kind;
 +                    return;
 +                }
-+            windows.push_back({ name, mode, window });
++            windows.push_back({ name, mode, kind, window });
 +        };
 +        auto modeName = [](GuiMode mode) -> std::string {
 +            switch (mode)
@@ -3833,10 +3844,12 @@ index 2c27ece..958ced3 100644
 +        add("quickkeys", mQuickKeysMenu); add("wait", mWaitDialog);
 +        // SoulgemDialog is not WindowBase-derived (no widget); registry-only.
 +        add("DebugWindow", mDebugWindow);
-+        add("PostProcessorHud", mPostProcessorHud); add("jail", mJailScreen);
++        add("PostProcessorHud", mPostProcessorHud, "overlay", "hud");
++        add("jail", mJailScreen);
 +        add("ControllerButtons", mControllerButtonsOverlay);
 +        add("InventoryTabs", mInventoryTabsOverlay);
-+        add("Hud.Minimap", mHud); // HUD aggregate surface; parts in SURFACE registry
++        // HUD aggregate surface; parts in SURFACE registry.
++        add("Hud.Minimap", mHud, "overlay", "hud");
 +        for (const auto& [mode, state] : mGuiModeStates)
 +            for (WindowBase* window : state.mWindows)
 +            {
@@ -3859,6 +3872,7 @@ index 2c27ece..958ced3 100644
 +            MWBase::WindowManager::VanillaWindowRect rect;
 +            rect.mName = entry.name;
 +            rect.mMode = entry.mode;
++            rect.mKind = entry.kind;
 +            rect.mScalingFactor = mScalingFactor;
 +            rect.mActiveMode = std::any_of(mGuiModes.begin(), mGuiModes.end(),
 +                [&](GuiMode m) { return modeName(m) == entry.mode; });
@@ -3901,7 +3915,13 @@ index 2c27ece..958ced3 100644
 +                else if (!(rect.mX < rect.mScreenWidth && rect.mY < rect.mScreenHeight
 +                           && rect.mX + rect.mWidth > 0 && rect.mY + rect.mHeight > 0))
 +                    rect.mReason = "offscreen";
-+                else { rect.mVisible = true; rect.mAllowed = true; rect.mReason = ""; }
++                else
++                {
++                    rect.mVisible = true;
++                    // HUD is reported, never blocking (see header).
++                    rect.mAllowed = entry.kind != "hud";
++                    rect.mReason = entry.kind == "hud" ? "hud-nonblocking" : "";
++                }
 +            }
 +            else
 +                rect.mReason = "no-widget";
@@ -3912,7 +3932,7 @@ index 2c27ece..958ced3 100644
      MWGui::InventoryWindow* WindowManager::getInventoryWindow()
      {
          return mInventoryWindow;
-@@ -2057,6 +2265,11 @@ namespace MWGui
+@@ -2057,6 +2281,11 @@ namespace MWGui
  
      void WindowManager::clear()
      {
@@ -3924,7 +3944,7 @@ index 2c27ece..958ced3 100644
          mPlayerBounty = -1;
  
          for (const auto& window : mWindows)
-@@ -2812,3 +3025,15 @@ namespace MWGui
+@@ -2812,3 +3041,15 @@ namespace MWGui
              window->onInventoryUpdate(ptr);
      }
  }
@@ -3982,7 +4002,7 @@ index 10b9400..7e1943d 100644
          InventoryTabsOverlay* mInventoryTabsOverlay;
  
 diff --git a/apps/openmw/mwlua/uibindings.cpp b/apps/openmw/mwlua/uibindings.cpp
-index ca23f4c..ff2861f 100644
+index ca23f4c..72bd47e 100644
 --- a/apps/openmw/mwlua/uibindings.cpp
 +++ b/apps/openmw/mwlua/uibindings.cpp
 @@ -1,5 +1,8 @@
@@ -4013,7 +4033,7 @@ index ca23f4c..ff2861f 100644
  
  #include <format>
  
-@@ -473,6 +481,1998 @@ namespace MWLua
+@@ -473,6 +481,2125 @@ namespace MWLua
          // TODO
          // api["_showMouseCursor"] = [](bool) {};
  
@@ -4785,7 +4805,16 @@ index ca23f4c..ff2861f 100644
 +                bool mValid = true;
 +            };
 +            std::unordered_map<std::string, std::vector<sol::object>> mEventHandlers;
-+            struct LuaSurface { std::string mId; double mX, mY, mW, mH; std::string mLayer; };
++            // ui.eventHandlers.Name = fn assignments (replace per name,
++            // nil clears); dispatched alongside registerEventHandler.
++            std::unordered_map<std::string, sol::object> mEventHandlerTable;
++            struct LuaSurface
++            {
++                std::string mId;
++                double mX, mY, mW, mH;
++                std::string mLayer;
++                std::uint64_t mInstanceId = 0;
++            };
 +            std::vector<LuaSurface> mLuaSurfaces; // registerSurface: kind='lua'
 +            std::unordered_map<std::string, std::array<double, 4>> mRectOverrides;
 +            std::unordered_map<std::uint64_t, Preview> mPreviews;
@@ -4896,6 +4925,36 @@ index ca23f4c..ff2861f 100644
 +            });
 +            return rects;
 +        };
++        // Registered mod surfaces (registerSurface): same entry shape as
++        // makeSurface, kind='lua', rect already in Lua UI units.
++        auto makeLuaSurface = [](sol::this_state thisState, const QueuedState::LuaSurface& surface,
++                                  int order) {
++            sol::table entry(thisState, sol::create);
++            entry["id"] = surface.mId;
++            entry["name"] = surface.mId;
++            entry["instanceId"] = static_cast<double>(surface.mInstanceId);
++            entry["focused"] = false;
++            entry["pinned"] = false;
++            entry["kind"] = "lua";
++            sol::table geometry(thisState, sol::create);
++            geometry["position"]
++                = osg::Vec2f(static_cast<float>(surface.mX), static_cast<float>(surface.mY));
++            geometry["size"]
++                = osg::Vec2f(static_cast<float>(surface.mW), static_cast<float>(surface.mH));
++            entry["rect"] = geometry;
++            entry["clientRect"] = geometry;
++            entry["visibleRect"] = geometry;
++            entry["layer"] = surface.mLayer;
++            entry["order"] = order;
++            entry["modal"] = false;
++            entry["pickable"] = true;
++            entry["replaceable"] = false;
++            return entry;
++        };
++        auto luaSurfaces = [queued]() {
++            std::lock_guard<std::mutex> lock(queued->mMutex);
++            return queued->mLuaSurfaces;
++        };
 +        api["getViewport"] = [windowManager, menu](sol::this_state thisState) {
 +            sol::table res(thisState, sol::create);
 +            double scale = 1.0;
@@ -4956,7 +5015,7 @@ index ca23f4c..ff2861f 100644
 +            return res;
 +        };
 +        api["getSurfaces"] = [windowManager, menu, vanillaGeneration, sortedVisible, makeSurface,
-+                                 surfaceId, queued](sol::this_state thisState,
++                                 makeLuaSurface, luaSurfaces, surfaceId, queued](sol::this_state thisState,
 +                                 sol::optional<sol::table> filter) {
 +            sol::table res(thisState, sol::create);
 +            sol::table list(thisState, sol::create);
@@ -4996,8 +5055,20 @@ index ca23f4c..ff2861f 100644
 +                    if (idOk && repOk)
 +                        list[out++] = entry;
 +                }
-+                res["ok"] = !all.empty();
-+                res["reason"] = all.empty() ? "no-rects" : "";
++                // Registered Lua surfaces sit above vanilla, in
++                // registration order (later = topmost).
++                const auto luaList = luaSurfaces();
++                for (const auto& surface : luaList)
++                {
++                    sol::table entry = makeLuaSurface(thisState, surface, order++);
++                    const bool idOk = ids.empty()
++                        || std::find(ids.begin(), ids.end(), surface.mId) != ids.end();
++                    const bool repOk = !replaceableOnly.has_value() || !*replaceableOnly;
++                    if (idOk && repOk)
++                        list[out++] = entry;
++                }
++                res["ok"] = !all.empty() || !luaList.empty();
++                res["reason"] = (all.empty() && luaList.empty()) ? "no-rects" : "";
 +                res["generation"] = vanillaGeneration(all);
 +                for (std::size_t i = 1; i <= list.size(); ++i)
 +                {
@@ -5013,8 +5084,8 @@ index ca23f4c..ff2861f 100644
 +                return res;
 +            }
 +        };
-+        api["hitTest"] = [windowManager, menu, vanillaGeneration, sortedVisible, makeSurface](
-+                             sol::this_state thisState, double x, double y) {
++        api["hitTest"] = [windowManager, menu, vanillaGeneration, sortedVisible, makeSurface,
++                             makeLuaSurface, luaSurfaces](sol::this_state thisState, double x, double y) {
 +            sol::table res(thisState, sol::create);
 +            res["kind"] = "none";
 +            res["blocked"] = false;
@@ -5025,18 +5096,25 @@ index ca23f4c..ff2861f 100644
 +            try
 +            {
 +                const auto all = windowManager->getVanillaWindowRectsForLua();
-+                if (all.empty())
++                const auto luaList = luaSurfaces();
++                if (all.empty() && luaList.empty())
 +                    return res;
 +                res["ok"] = true;
 +                res["reason"] = "";
 +                res["generation"] = vanillaGeneration(all);
-+                const int screenWidth = all.front().mScreenWidth;
-+                const int screenHeight = all.front().mScreenHeight;
-+                // Input position is UI units; convert to GUI pixels.
-+                const double scale = all.front().mScalingFactor > 0 ? all.front().mScalingFactor : 1.0;
++                const int screenWidth = all.empty() ? 0 : all.front().mScreenWidth;
++                const int screenHeight = all.empty() ? 0 : all.front().mScreenHeight;
++                // Input position is UI units; Lua rects are UI units,
++                // vanilla rects GUI pixels.
++                const double xUi = x;
++                const double yUi = y;
++                const double scale = !all.empty() && all.front().mScalingFactor > 0
++                    ? all.front().mScalingFactor
++                    : 1.0;
 +                x *= scale;
 +                y *= scale;
-+                if (x < 0 || y < 0 || x >= screenWidth || y >= screenHeight)
++                if (x < 0 || y < 0
++                    || (screenWidth > 0 && (x >= screenWidth || y >= screenHeight)))
 +                    return res;
 +                const auto visible = sortedVisible(all);
 +                const MWBase::WindowManager::VanillaWindowRect* best = nullptr;
@@ -5058,6 +5136,31 @@ index ca23f4c..ff2861f 100644
 +                {
 +                    res["blocked"] = true;
 +                    return res;
++                }
++                // Registered Lua surfaces are above non-modal vanilla;
++                // a modal vanilla surface still wins/blocks above.
++                if (!anyModal)
++                {
++                    int luaOrder = static_cast<int>(visible.size()) + 1;
++                    const QueuedState::LuaSurface* luaBest = nullptr;
++                    int luaBestOrder = 0;
++                    for (const auto& surface : luaList)
++                    {
++                        if (xUi >= surface.mX && xUi < surface.mX + surface.mW && yUi >= surface.mY
++                            && yUi < surface.mY + surface.mH)
++                        {
++                            luaBest = &surface;
++                            luaBestOrder = luaOrder;
++                        }
++                        ++luaOrder;
++                    }
++                    if (luaBest)
++                    {
++                        res["kind"] = "lua";
++                        res["surface"] = makeLuaSurface(thisState, *luaBest, luaBestOrder);
++                        res["layer"] = luaBest->mLayer;
++                        return res;
++                    }
 +                }
 +                if (!best)
 +                {
@@ -5782,6 +5885,8 @@ index ca23f4c..ff2861f 100644
 +                    for (const auto& [name, fns] : queued->mEventHandlers)
 +                        for (const auto& fn : fns)
 +                            handlers.emplace_back(name, fn);
++                    for (const auto& [name, fn] : queued->mEventHandlerTable)
++                        handlers.emplace_back(name, fn);
 +                }
 +                for (const auto& event : dispatched)
 +                    for (const auto& [name, fn] : handlers)
@@ -5806,7 +5911,32 @@ index ca23f4c..ff2861f 100644
 +            queued->mEventHandlers[name].push_back(handler);
 +            return true;
 +        };
-+        api["eventHandlers"] = sol::table(lua, sol::create);
++        {
++            // ui.eventHandlers.Name = fn bridges into the same dispatch
++            // as registerEventHandler: assignment replaces the previous
++            // table handler for that name, nil clears it. Keys are
++            // never raw-set, so __newindex/__index always fire.
++            sol::table handlers(lua, sol::create);
++            sol::table handlersMeta(lua, sol::create);
++            handlersMeta[sol::meta_function::new_index]
++                = [queued](sol::table, std::string name, sol::object handler) {
++                      std::lock_guard<std::mutex> lock(queued->mMutex);
++                      if (!handler.valid() || handler == sol::nil)
++                          queued->mEventHandlerTable.erase(name);
++                      else
++                          queued->mEventHandlerTable[name] = handler;
++                  };
++            handlersMeta[sol::meta_function::index]
++                = [queued](sol::table self, std::string name) -> sol::object {
++                std::lock_guard<std::mutex> lock(queued->mMutex);
++                const auto it = queued->mEventHandlerTable.find(name);
++                return it != queued->mEventHandlerTable.end()
++                    ? it->second
++                    : sol::object(self.lua_state(), sol::nil);
++            };
++            handlers[sol::metatable_key] = handlersMeta;
++            api["eventHandlers"] = handlers;
++        }
 +        // Later list, feasible now: session rect override (never saved),
 +        // mod-window registration (kind='lua' in hitTest/getSurfaces),
 +        // getSurface by instanceId.
@@ -5836,12 +5966,20 @@ index ca23f4c..ff2861f 100644
 +            if (!pos.has_value() || !size.has_value() || size->x() < 1 || size->y() < 1)
 +                throw std::logic_error("registerSurface: position/size expected");
 +            std::lock_guard<std::mutex> lock(queued->mMutex);
++            // Re-registering an id updates its rect in place (topmost)
++            // and keeps its instanceId; a fresh id gets a new one.
++            std::uint64_t instanceId = 0;
++            for (const auto& s : queued->mLuaSurfaces)
++                if (s.mId == id)
++                    instanceId = s.mInstanceId;
++            if (instanceId == 0)
++                instanceId = queued->mNextInstance++;
 +            queued->mLuaSurfaces.erase(std::remove_if(queued->mLuaSurfaces.begin(),
 +                                            queued->mLuaSurfaces.end(),
 +                                            [&](const auto& s) { return s.mId == id; }),
 +                queued->mLuaSurfaces.end());
-+            queued->mLuaSurfaces.push_back(
-+                { id, pos->x(), pos->y(), size->x(), size->y(), layer.value_or("Lua") });
++            queued->mLuaSurfaces.push_back({ id, pos->x(), pos->y(), size->x(), size->y(),
++                layer.value_or("Lua"), instanceId });
 +            queued->mSurfacesRev++;
 +            return true;
 +        };
@@ -5852,9 +5990,12 @@ index ca23f4c..ff2861f 100644
 +                                            queued->mLuaSurfaces.end(),
 +                                            [&](const auto& s) { return s.mId == id; }),
 +                queued->mLuaSurfaces.end());
++            if (queued->mLuaSurfaces.size() != before)
++                queued->mSurfacesRev++;
 +            return queued->mLuaSurfaces.size() != before;
 +        };
-+        api["getSurface"] = [windowManager, menu, sortedVisible, makeSurface, queued](
++        api["getSurface"] = [windowManager, menu, sortedVisible, makeSurface, makeLuaSurface,
++                                luaSurfaces, queued](
 +                                sol::this_state thisState, double instanceId) -> sol::object {
 +            if (menu)
 +                return sol::nil;
@@ -5866,6 +6007,12 @@ index ca23f4c..ff2861f 100644
 +                    sol::table entry = makeSurface(thisState, rect, order++);
 +                    if (entry.get<double>("instanceId") == instanceId)
 +                        return entry;
++                }
++                for (const auto& surface : luaSurfaces())
++                {
++                    if (static_cast<double>(surface.mInstanceId) == instanceId)
++                        return makeLuaSurface(thisState, surface, order);
++                    ++order;
 +                }
 +            }
 +            catch (...)
@@ -6173,7 +6320,7 @@ index 54a6d39..0e68135 100644
          {
              mTextures.clear();
 diff --git a/files/lua_api/openmw/ui.lua b/files/lua_api/openmw/ui.lua
-index b603817..31fedaa 100644
+index b603817..b28e0aa 100644
 --- a/files/lua_api/openmw/ui.lua
 +++ b/files/lua_api/openmw/ui.lua
 @@ -386,6 +386,96 @@
@@ -6273,7 +6420,7 @@ index b603817..31fedaa 100644
  ---
  -- Register a hardware cursor backed by a texture in the virtual filesystem. Use the result as a widget's `props.cursor`, or pass it to @{#(ui).setCursor} to override all widget cursors.
  -- Registering the same name again replaces the cursor in the current Lua context (MENU or PLAYER), including for existing widgets and overrides.
-@@ -430,3 +520,206 @@
+@@ -430,3 +520,216 @@
  -- @field #number rotation Optional clockwise rotation in radians (0 by default). The hotspot is specified in the final rotated cursor canvas - rotation does not enlarge that canvas.
  
  return nil
@@ -6474,9 +6621,19 @@ index b603817..31fedaa 100644
 +-- @function [parent=#ui] setWindowRectOverride
 +-- @param #string id Inventory|Map|Magic|Stats|Container|Companion|Trade
 +-- @param #table rect {position,size} UI units, or nil to clear; session only
++-- ui.eventHandlers.Name = handler also registers (replaces the
++-- previous table handler for that name; nil clears it) and
++-- dispatches with registerEventHandler handlers in pollEvents.
 +-- @function [parent=#ui] registerSurface
-+-- @param #string id mod window id, reported kind='lua'
++-- @param #string id mod window id, reported kind='lua' in
++-- getSurfaces/hitTest/getSurface above non-modal vanilla surfaces,
++-- registration order bottom-to-top; re-registering updates the
++-- rect and keeps instanceId
 +-- @param #table rect {position,size} UI units
++-- @param #string layer optional, default 'Lua'
++-- @function [parent=#ui] unregisterSurface
++-- @param #string id mod window id
++-- @return #boolean true if a surface was removed
 +-- @function [parent=#ui] getSurface
 +-- @param #number instanceId
 +-- @return #table surface or nil

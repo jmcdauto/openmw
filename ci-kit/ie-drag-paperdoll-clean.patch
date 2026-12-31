@@ -67,7 +67,7 @@ index e7dd12c..aef3d87 100644
  if (WIN32)
      if (MSVC)
 diff --git a/apps/openmw/mwbase/windowmanager.hpp b/apps/openmw/mwbase/windowmanager.hpp
-index 4c1caea..dd4a95e 100644
+index 4c1caea..6a5bd61 100644
 --- a/apps/openmw/mwbase/windowmanager.hpp
 +++ b/apps/openmw/mwbase/windowmanager.hpp
 @@ -12,6 +12,7 @@
@@ -86,7 +86,7 @@ index 4c1caea..dd4a95e 100644
      class Layout;
  
      class Console;
-@@ -156,6 +158,48 @@ namespace MWBase
+@@ -156,6 +158,49 @@ namespace MWBase
  
          /// \todo investigate, if we really need to expose every single lousy UI element to the outside world
          virtual MWGui::InventoryWindow* getInventoryWindow() = 0;
@@ -132,6 +132,7 @@ index 4c1caea..dd4a95e 100644
 +        virtual MWGui::DragAndDrop* getDragAndDrop() { return nullptr; }
 +        virtual MWWorld::Ptr getOpenContainerObject() const { return MWWorld::Ptr(); }
 +        virtual MWWorld::Ptr getOpenCompanionObject() const { return MWWorld::Ptr(); }
++        virtual int getCompanionProfitForLua(bool& hasProfit) { hasProfit = false; return 0; }
          virtual MWGui::CountDialog* getCountDialog() = 0;
          virtual MWGui::ConfirmationDialog* getConfirmationDialog() = 0;
          virtual MWGui::TradeWindow* getTradeWindow() = 0;
@@ -212,10 +213,23 @@ index c438dbb..1130b88 100644
  
      bool CompanionItemModel::hasProfit(const MWWorld::Ptr& actor)
 diff --git a/apps/openmw/mwgui/companionwindow.cpp b/apps/openmw/mwgui/companionwindow.cpp
-index 456a0a4..db3f019 100644
+index 456a0a4..5750d06 100644
 --- a/apps/openmw/mwgui/companionwindow.cpp
 +++ b/apps/openmw/mwgui/companionwindow.cpp
-@@ -122,12 +122,27 @@ namespace MWGui
+@@ -70,6 +70,12 @@ namespace MWGui
+         mControllerButtons.mL2 = "#{Interface:Inventory}";
+     }
+ 
++    int CompanionWindow::getProfitForLua(bool& hasProfit)
++    {
++        hasProfit = mModel && !mPtr.isEmpty() && mModel->hasProfit(mPtr);
++        return hasProfit ? getProfit(mPtr) : 0;
++    }
++
+     void CompanionWindow::onItemSelected(int index)
+     {
+         if (mDragAndDrop->mIsOnDragAndDrop)
+@@ -122,12 +128,27 @@ namespace MWGui
  
      void CompanionWindow::dragItem(MyGUI::Widget* /*sender*/, std::size_t count)
      {
@@ -245,7 +259,7 @@ index 456a0a4..db3f019 100644
      }
  
      void CompanionWindow::onBackgroundSelected()
-@@ -192,6 +207,9 @@ namespace MWGui
+@@ -192,6 +213,9 @@ namespace MWGui
  
      bool CompanionWindow::exit()
      {
@@ -256,7 +270,7 @@ index 456a0a4..db3f019 100644
          {
              std::vector<std::string> buttons;
 diff --git a/apps/openmw/mwgui/companionwindow.hpp b/apps/openmw/mwgui/companionwindow.hpp
-index 183ea20..b346151 100644
+index 183ea20..fa7ed9a 100644
 --- a/apps/openmw/mwgui/companionwindow.hpp
 +++ b/apps/openmw/mwgui/companionwindow.hpp
 @@ -1,6 +1,7 @@
@@ -267,11 +281,12 @@ index 183ea20..b346151 100644
  #include "referenceinterface.hpp"
  #include "windowbase.hpp"
  
-@@ -42,6 +43,7 @@ namespace MWGui
+@@ -42,6 +43,8 @@ namespace MWGui
  
          MWGui::ItemView* getItemView() { return mItemView; }
          CompanionItemModel* getModel() { return mModel; }
 +        MWWorld::Ptr getPtr() const { return mPtr; }
++        int getProfitForLua(bool& hasProfit);
  
      private:
          ItemView* mItemView;
@@ -368,10 +383,10 @@ index 08ab7e7..41b95c0 100644
      protected:
          MWWorld::Ptr addItem(const ItemStack& item, size_t count, bool allowAutoEquip = true) override;
 diff --git a/apps/openmw/mwgui/draganddrop.cpp b/apps/openmw/mwgui/draganddrop.cpp
-index 6e41d47..9655a8c 100644
+index 6e41d47..944ddcc 100644
 --- a/apps/openmw/mwgui/draganddrop.cpp
 +++ b/apps/openmw/mwgui/draganddrop.cpp
-@@ -1,6 +1,14 @@
+@@ -1,22 +1,59 @@
  #include "draganddrop.hpp"
  
  #include <algorithm>
@@ -386,7 +401,10 @@ index 6e41d47..9655a8c 100644
  
  #include <MyGUI_ControllerManager.h>
  #include <MyGUI_Gui.h>
-@@ -10,13 +18,41 @@
++#include <MyGUI_InputManager.h>
+ 
+ #include "../mwbase/environment.hpp"
+ #include "../mwbase/windowmanager.hpp"
  
  #include "../mwworld/class.hpp"
  
@@ -428,7 +446,7 @@ index 6e41d47..9655a8c 100644
  
      DragAndDrop::DragAndDrop()
          : mIsOnDragAndDrop(false)
-@@ -28,25 +64,61 @@ namespace MWGui
+@@ -28,25 +65,61 @@ namespace MWGui
      {
      }
  
@@ -497,7 +515,7 @@ index 6e41d47..9655a8c 100644
              ItemModel::ModelIndex newIndex = -1;
              for (size_t i = 0; i < playerModel->getItemCount(); ++i)
              {
-@@ -56,12 +128,20 @@ namespace MWGui
+@@ -56,12 +129,20 @@ namespace MWGui
                      break;
                  }
              }
@@ -521,7 +539,7 @@ index 6e41d47..9655a8c 100644
          }
  
          if (playSound)
-@@ -92,43 +172,51 @@ namespace MWGui
+@@ -92,43 +173,51 @@ namespace MWGui
          MWBase::Environment::get().getWindowManager()->setDragDrop(true);
  
          mIsOnDragAndDrop = true;
@@ -591,7 +609,7 @@ index 6e41d47..9655a8c 100644
      }
  
      void DragAndDrop::update()
-@@ -161,21 +249,86 @@ namespace MWGui
+@@ -161,21 +250,95 @@ namespace MWGui
              return;
          }
  
@@ -610,6 +628,15 @@ index 6e41d47..9655a8c 100644
      void DragAndDrop::onFrame()
      {
 -        if (mIsOnDragAndDrop && mItem.mBase.getCellRef().getCount() == 0)
++        // Lua held-icon: native DragAndDrop-layer widget follows the
++        // mouse every frame, visible above vanilla windows (the
++        // Lua Notification-layer icon renders underneath them).
++        if (mLuaIconWidget)
++        {
++            const MyGUI::IntPoint mouse = MyGUI::InputManager::getInstance().getMousePosition();
++            mLuaIconWidget->setPosition(mouse.left, mouse.top);
++            mLuaIconWidget->setVisible(true);
++        }
 +        if (!mIsOnDragAndDrop)
 +            return;
 +        if (mItem.mBase.isEmpty() || mItem.mBase.getCellRef().getCount() == 0)
@@ -683,7 +710,7 @@ index 6e41d47..9655a8c 100644
          // since mSourceView doesn't get updated in drag()
          MWBase::Environment::get().getWindowManager()->getInventoryWindow()->updateItemView();
  
-@@ -186,6 +339,954 @@ namespace MWGui
+@@ -186,6 +349,1007 @@ namespace MWGui
          }
  
          MWBase::Environment::get().getWindowManager()->setDragDrop(false);
@@ -1158,7 +1185,35 @@ index 6e41d47..9655a8c 100644
 +        }
 +    }
 +
-+    DragAndDrop::LuaDragResult DragAndDrop::completeDragUseWorldFromLua(std::uint64_t generation, bool world)
++    bool DragAndDrop::showLuaDragIcon(const MWWorld::Ptr& item, std::size_t count)
++    {
++        if (std::this_thread::get_id() != mMainThreadId || item.isEmpty() || count == 0)
++            return false;
++        hideLuaDragIcon();
++        mLuaIconWidget = MyGUI::Gui::getInstance().createWidget<ItemWidget>(
++            "MW_ItemIcon", 0, 0, 42, 42, MyGUI::Align::Default, "DragAndDrop");
++        if (!mLuaIconWidget)
++            return false;
++        mLuaIconWidget->setItem(item);
++        mLuaIconWidget->setNeedMouseFocus(false);
++        mLuaIconWidget->setCount(static_cast<int>(count));
++        const MyGUI::IntPoint mouse = MyGUI::InputManager::getInstance().getMousePosition();
++        mLuaIconWidget->setPosition(mouse.left, mouse.top);
++        mLuaIconWidget->setVisible(true);
++        return true;
++    }
++
++    void DragAndDrop::hideLuaDragIcon()
++    {
++        if (mLuaIconWidget)
++        {
++            MyGUI::Gui::getInstance().destroyWidget(mLuaIconWidget);
++            mLuaIconWidget = nullptr;
++        }
++    }
++
++    DragAndDrop::LuaDragResult DragAndDrop::completeDragUseWorldFromLua(
++        std::uint64_t generation, bool world, float dropX, float dropY)
 +    {
 +        try
 +        {
@@ -1168,15 +1223,40 @@ index 6e41d47..9655a8c 100644
 +                return luaFail("not-dragging", generation);
 +            if (generation == 0 || generation != mGeneration)
 +                return luaFail("stale", generation);
++            // Gate parity with holder completion: mode, werewolf,
++            // incapacitated, equipped and stale-source all refuse
++            // use/world too (previously bound-only).
++            if (!modeAllowsLuaDrag())
++                return luaFail("mode-not-allowed", generation);
++            if (playerIsWerewolf())
++                return luaFail("werewolf", generation);
 +            std::string reason;
 +            if (!revalidateLuaDrag(reason))
 +                return luaFail(reason.c_str(), generation);
++            {
++                const MWWorld::Ptr player = playerPtr();
++                if (!player.isEmpty() && player.getClass().isNpc()
++                    && (player.getClass().getCreatureStats(player).isDead()
++                        || player.getClass().getNpcStats(player).isParalyzed()))
++                    return luaFail("player-incapacitated", generation);
++                if (world && !player.isEmpty() && player.getClass().hasInventoryStore(player)
++                    && player.getClass().getInventoryStore(player).isEquipped(mItem.mBase))
++                    return luaFail("equipped", generation);
++                if ((mOriginalSourceKind == "container" || mOriginalSourceKind == "corpse")
++                    && wm()->getOpenContainerObject() != mOriginalSourceObject)
++                    return luaFail("stale-source", generation);
++                if (mOriginalSourceKind == "companion"
++                    && wm()->getOpenCompanionObject() != mOriginalSourceObject)
++                    return luaFail("stale-source", generation);
++            }
 +            const std::size_t count = mDraggedCount;
 +            if (world)
 +            {
 +                if (mItem.mFlags & ItemStack::Flag_Bound)
 +                    return luaFail("bound", generation);
-+                MWBase::Environment::get().getWindowManager()->getHud()->dropDraggedItem(0.5f, 0.5f);
++                const float x = std::clamp(dropX, 0.0f, 1.0f);
++                const float y = std::clamp(dropY, 0.0f, 1.0f);
++                MWBase::Environment::get().getWindowManager()->getHud()->dropDraggedItem(x, y);
 +            }
 +            else
 +            {
@@ -1639,7 +1719,7 @@ index 6e41d47..9655a8c 100644
  
  }
 diff --git a/apps/openmw/mwgui/draganddrop.hpp b/apps/openmw/mwgui/draganddrop.hpp
-index 5879d1f..258eee6 100644
+index 5879d1f..7a5c6b2 100644
 --- a/apps/openmw/mwgui/draganddrop.hpp
 +++ b/apps/openmw/mwgui/draganddrop.hpp
 @@ -5,6 +5,11 @@
@@ -1654,7 +1734,15 @@ index 5879d1f..258eee6 100644
  
  namespace MyGUI
  {
-@@ -30,17 +35,138 @@ namespace MWGui
+@@ -22,6 +27,7 @@ namespace MWGui
+     public:
+         bool mIsOnDragAndDrop;
+         ItemWidget* mDraggedWidget;
++        ItemWidget* mLuaIconWidget = nullptr;
+         ItemModel* mSourceModel;
+         ItemView* mSourceView;
+         SortFilterItemModel* mSourceSortModel;
+@@ -30,17 +36,145 @@ namespace MWGui
  
          DragAndDrop();
  
@@ -1706,7 +1794,14 @@ index 5879d1f..258eee6 100644
 +        LuaDragResult cancelDragFromLua(std::uint64_t generation);
 +        // completeDrag kind=use (vanilla doll/avatar path) and kind=world
 +        // (vanilla HUD ground-drop path). Bound items refuse world.
-+        LuaDragResult completeDragUseWorldFromLua(std::uint64_t generation, bool world);
++        LuaDragResult completeDragUseWorldFromLua(std::uint64_t generation, bool world,
++            float dropX = 0.5f, float dropY = 0.5f);
++        // Native held-icon on the MyGUI DragAndDrop layer (above
++        // vanilla windows), for Lua-owned drags whose Lua-layer icon
++        // renders under vanilla GUI. Follows the mouse in onFrame;
++        // hide is idempotent. No item move, no sound.
++        bool showLuaDragIcon(const MWWorld::Ptr& item, std::size_t count);
++        void hideLuaDragIcon();
 +        // Advisory preflight (no sound/hook/move/message): would
 +        // completeDrag{generation,target} be accepted right now?
 +        // mCount = dragged count, mMaxCount = capacity-limited maximum.
@@ -1808,7 +1903,7 @@ index 636d3be..7eac7e8 100644
      protected:
          MWWorld::Ptr addItem(const ItemStack& item, size_t count, bool allowAutoEquip = true) override;
 diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventorywindow.cpp
-index 5553d63..226c572 100644
+index 5553d63..e8668d7 100644
 --- a/apps/openmw/mwgui/inventorywindow.cpp
 +++ b/apps/openmw/mwgui/inventorywindow.cpp
 @@ -1,5 +1,6 @@
@@ -2186,7 +2281,7 @@ index 5553d63..226c572 100644
      }
  
      void InventoryWindow::onInventoryUpdate(const MWWorld::Ptr& ptr)
-@@ -1126,4 +1350,1090 @@ namespace MWGui
+@@ -1126,4 +1350,1116 @@ namespace MWGui
          mItemView->setActiveControllerWindow(active);
          WindowBase::setActiveControllerWindow(active);
      }
@@ -2659,7 +2754,10 @@ index 5553d63..226c572 100644
 +                    && actor == MWBase::Environment::get().getWindowManager()->getOpenCompanionObject())
 +                || (mode == GM_Container
 +                    && actor == MWBase::Environment::get().getWindowManager()->getOpenContainerObject()
-+                    && actor.getClass().isActor());
++                    && actor.getClass().isActor()
++                    // Living actor in container mode is pickpocket:
++                    // equip must not bypass the roll/crime (parity drag).
++                    && actor.getClass().getCreatureStats(actor).isDead());
 +            if (!allowedActor || !actor.getClass().hasInventoryStore(actor))
 +            {
 +                r.mReason = "actor-not-legitimate";
@@ -2801,7 +2899,10 @@ index 5553d63..226c572 100644
 +        if (mode == GM_Companion)
 +            return actor == MWBase::Environment::get().getWindowManager()->getOpenCompanionObject();
 +        if (mode == GM_Container)
-+            return actor == MWBase::Environment::get().getWindowManager()->getOpenContainerObject();
++            // Living container actor is pickpocket; previewing the
++            // victim's doll bypasses the roll. Corpses only.
++            return actor == MWBase::Environment::get().getWindowManager()->getOpenContainerObject()
++                && actor.getClass().getCreatureStats(actor).isDead();
 +        if (mode == GM_Barter)
 +        {
 +            TradeWindow* trade = MWBase::Environment::get().getWindowManager()->getTradeWindow();
@@ -3189,6 +3290,25 @@ index 5553d63..226c572 100644
 +                r.mReason = "incapacitated";
 +                return r;
 +            }
++            {
++                // Legitimacy parity with equip/drag: only player, the
++                // open companion, or a dead open container actor.
++                // A living victim's items must not be usable by fiat.
++                const MWWorld::Ptr player = MWMechanics::getPlayer();
++                const GuiMode mode = MWBase::Environment::get().getWindowManager()->getMode();
++                const bool allowedActor = actor == player
++                    || (mode == GM_Companion
++                        && actor == MWBase::Environment::get().getWindowManager()->getOpenCompanionObject())
++                    || (mode == GM_Container
++                        && actor == MWBase::Environment::get().getWindowManager()->getOpenContainerObject()
++                        && actor.getClass().isActor()
++                        && actor.getClass().getCreatureStats(actor).isDead());
++                if (!allowedActor)
++                {
++                    r.mReason = "actor-not-legitimate";
++                    return r;
++                }
++            }
 +            if (!itemInActorStore(actor, item))
 +            {
 +                r.mReason = "invalid-item";
@@ -3234,7 +3354,8 @@ index 5553d63..226c572 100644
 +                        && actor == MWBase::Environment::get().getWindowManager()->getOpenCompanionObject())
 +                    || (mode == GM_Container
 +                        && actor == MWBase::Environment::get().getWindowManager()->getOpenContainerObject()
-+                        && actor.getClass().isActor());
++                        && actor.getClass().isActor()
++                        && actor.getClass().getCreatureStats(actor).isDead());
 +                if (!allowedActor)
 +                {
 +                    r.mReason = "actor-not-legitimate";
@@ -3638,7 +3759,7 @@ index 3322f4c..2709d07 100644
          bool onControllerButtonEvent(const SDL_ControllerButtonEvent& arg) override;
          void setActiveControllerWindow(bool active) override;
 diff --git a/apps/openmw/mwgui/windowmanagerimp.cpp b/apps/openmw/mwgui/windowmanagerimp.cpp
-index 2c27ece..ce34e65 100644
+index 2c27ece..e748fd9 100644
 --- a/apps/openmw/mwgui/windowmanagerimp.cpp
 +++ b/apps/openmw/mwgui/windowmanagerimp.cpp
 @@ -190,6 +190,7 @@ namespace MWGui
@@ -3768,7 +3889,7 @@ index 2c27ece..ce34e65 100644
          std::vector<GuiMode>::iterator it = mGuiModes.begin();
          while (it != mGuiModes.end())
          {
-@@ -1667,6 +1734,163 @@ namespace MWGui
+@@ -1667,6 +1734,169 @@ namespace MWGui
      {
          return mGuiModeStates[mode].mWindows;
      }
@@ -3846,8 +3967,8 @@ index 2c27ece..ce34e65 100644
 +        add("DebugWindow", mDebugWindow);
 +        add("PostProcessorHud", mPostProcessorHud, "overlay", "hud");
 +        add("jail", mJailScreen);
-+        add("ControllerButtons", mControllerButtonsOverlay);
-+        add("InventoryTabs", mInventoryTabsOverlay);
++        add("ControllerButtons", mControllerButtonsOverlay, "overlay", "hud");
++        add("InventoryTabs", mInventoryTabsOverlay, "overlay", "hud");
 +        // HUD aggregate surface; parts in SURFACE registry.
 +        add("Hud.Minimap", mHud, "overlay", "hud");
 +        for (const auto& [mode, state] : mGuiModeStates)
@@ -3856,7 +3977,13 @@ index 2c27ece..ce34e65 100644
 +                std::string name(window->getWindowIdForLua());
 +                if (name.empty() && window->mMainWidget)
 +                    name = window->mMainWidget->getName();
-+                add(name.empty() ? "window" : name, window, modeName(mode));
++                // Progress bars (Training/Rest) are not surfaces:
++                // they would pollute hitTest with a duplicate id.
++                if (name.find("Progress") != std::string::npos)
++                    continue;
++                // Canonical id from the mode when the window has no
++                // usable id, so service surfaces always match SURFACE.
++                add(name.empty() || name == "window" ? modeName(mode) : name, window, modeName(mode));
 +            }
 +        for (WindowModal* modal : mCurrentModals)
 +        {
@@ -3932,7 +4059,7 @@ index 2c27ece..ce34e65 100644
      MWGui::InventoryWindow* WindowManager::getInventoryWindow()
      {
          return mInventoryWindow;
-@@ -2057,6 +2281,11 @@ namespace MWGui
+@@ -2057,6 +2287,11 @@ namespace MWGui
  
      void WindowManager::clear()
      {
@@ -3944,7 +4071,7 @@ index 2c27ece..ce34e65 100644
          mPlayerBounty = -1;
  
          for (const auto& window : mWindows)
-@@ -2812,3 +3041,15 @@ namespace MWGui
+@@ -2812,3 +3047,24 @@ namespace MWGui
              window->onInventoryUpdate(ptr);
      }
  }
@@ -3959,18 +4086,28 @@ index 2c27ece..ce34e65 100644
 +    {
 +        return (getMode() == GM_Companion && mCompanionWindow) ? mCompanionWindow->getPtr() : MWWorld::Ptr();
 +    }
++    int WindowManager::getCompanionProfitForLua(bool& hasProfit)
++    {
++        if (!mCompanionWindow)
++        {
++            hasProfit = false;
++            return 0;
++        }
++        return mCompanionWindow->getProfitForLua(hasProfit);
++    }
 +}
 diff --git a/apps/openmw/mwgui/windowmanagerimp.hpp b/apps/openmw/mwgui/windowmanagerimp.hpp
-index 10b9400..7e1943d 100644
+index 10b9400..eb4288b 100644
 --- a/apps/openmw/mwgui/windowmanagerimp.hpp
 +++ b/apps/openmw/mwgui/windowmanagerimp.hpp
-@@ -184,12 +184,16 @@ namespace MWGui
+@@ -184,12 +184,17 @@ namespace MWGui
  
          /// \todo investigate, if we really need to expose every single lousy UI element to the outside world
          MWGui::InventoryWindow* getInventoryWindow() override;
 +        DragAndDrop* getDragAndDrop() override { return mDragAndDrop.get(); }
 +        MWWorld::Ptr getOpenContainerObject() const override;
 +        MWWorld::Ptr getOpenCompanionObject() const override;
++        int getCompanionProfitForLua(bool& hasProfit) override;
          MWGui::CountDialog* getCountDialog() override;
          MWGui::ConfirmationDialog* getConfirmationDialog() override;
          MWGui::TradeWindow* getTradeWindow() override;
@@ -3981,7 +4118,7 @@ index 10b9400..7e1943d 100644
  
          /// Make the player use an item, while updating GUI state accordingly
          void useItem(const MWWorld::Ptr& item, bool bypassBeastRestrictions = false) override;
-@@ -462,6 +466,11 @@ namespace MWGui
+@@ -462,6 +467,11 @@ namespace MWGui
          InventoryWindow* mInventoryWindow;
          ScrollWindow* mScrollWindow;
          BookWindow* mBookWindow;
@@ -3993,7 +4130,7 @@ index 10b9400..7e1943d 100644
          CountDialog* mCountDialog;
          TradeWindow* mTradeWindow;
          SettingsWindow* mSettingsWindow;
-@@ -481,6 +490,7 @@ namespace MWGui
+@@ -481,6 +491,7 @@ namespace MWGui
          PostProcessorHud* mPostProcessorHud;
          JailScreen* mJailScreen;
          ContainerWindow* mContainerWindow;
@@ -4002,7 +4139,7 @@ index 10b9400..7e1943d 100644
          InventoryTabsOverlay* mInventoryTabsOverlay;
  
 diff --git a/apps/openmw/mwlua/uibindings.cpp b/apps/openmw/mwlua/uibindings.cpp
-index ca23f4c..72bd47e 100644
+index ca23f4c..0e80f6c 100644
 --- a/apps/openmw/mwlua/uibindings.cpp
 +++ b/apps/openmw/mwlua/uibindings.cpp
 @@ -1,5 +1,8 @@
@@ -4033,7 +4170,86 @@ index ca23f4c..72bd47e 100644
  
  #include <format>
  
-@@ -473,6 +481,2125 @@ namespace MWLua
+@@ -115,6 +123,78 @@ namespace MWLua
+                 [position] { MWBase::Environment::get().getInputManager()->setCursorPosition(position); });
+         };
+         api["getCursorPosition"] = []() { return MWBase::Environment::get().getInputManager()->getCursorPosition(); };
++        // Pollable current cursor in Lua UI units (same space as
++        // getSurfaces rects, hitTest input and mouseMove e.position):
++        // upstream getCursorPosition() is GUI pixels and stays so
++        // (set/get round-trip); divide by the same GUI scaling factor
++        // getViewport/hitTest use. Direct main-thread read, no queued
++        // action, no stale last-event position: vanilla-window hover
++        // that delivers no Lua mouseMove still moves this.
++        api["getCursorPositionUi"] = [windowManager, menu]() {
++            const osg::Vec2f pos = MWBase::Environment::get().getInputManager()->getCursorPosition();
++            double scale = 1.0;
++            if (!menu)
++            {
++                try
++                {
++                    const auto rects = windowManager->getVanillaWindowRectsForLua();
++                    if (!rects.empty() && rects.front().mScalingFactor > 0)
++                        scale = rects.front().mScalingFactor;
++                }
++                catch (...)
++                {
++                }
++            }
++            return osg::Vec2f(static_cast<float>(pos.x() / scale), static_cast<float>(pos.y() / scale));
++        };
++        // Native held-icon on the MyGUI DragAndDrop layer, above
++        // vanilla windows. Lua-layer icons (Notification) render
++        // underneath vanilla GUI, so Lua-owned drags use this when
++        // present (capabilities.dragIcon) and fall back to a Lua
++        // top-layer icon otherwise. No move/sound; hide idempotent.
++        api["showDragIcon"] = [windowManager, menu](const LObject& item, sol::optional<double> count) {
++            if (menu || !windowManager->getDragAndDrop())
++                return false;
++            const double n = count.value_or(1);
++            if (n < 1 || n > 2147483647.0 || n != std::floor(n))
++                return false;
++            try
++            {
++                return windowManager->getDragAndDrop()->showLuaDragIcon(
++                    item.ptr(), static_cast<std::size_t>(n));
++            }
++            catch (...)
++            {
++                return false;
++            }
++        };
++        api["hideDragIcon"] = [windowManager, menu]() {
++            if (!menu && windowManager->getDragAndDrop())
++                windowManager->getDragAndDrop()->hideLuaDragIcon();
++        };
++        // QuickKeys activation via the existing WindowManager
++        // virtual; assignment get/set needs quickkeysmenu source
++        // (outside subset) and is not claimed.
++        api["activateQuickKey"] = [windowManager, menu](int index) {
++            if (!menu)
++                windowManager->activateQuickKey(index);
++        };
++        api["getCompanionProfit"] = [windowManager, menu](sol::this_state thisState) {
++            sol::table res(thisState, sol::create);
++            res["ok"] = false;
++            res["hasProfit"] = false;
++            res["profit"] = 0;
++            res["reason"] = menu ? "menu-context" : "no-window";
++            if (menu)
++                return res;
++            bool has = false;
++            const int profit = windowManager->getCompanionProfitForLua(has);
++            res["ok"] = true;
++            res["hasProfit"] = has;
++            res["profit"] = profit;
++            res["reason"] = "";
++            return res;
++        };
+         api["setCursorVisible"] = [luaManager = context.mLuaManager](bool visible) {
+             luaManager->addAction(
+                 [visible] { MWBase::Environment::get().getWindowManager()->setCursorVisible(visible); });
+@@ -473,6 +553,2154 @@ namespace MWLua
          // TODO
          // api["_showMouseCursor"] = [](bool) {};
  
@@ -4731,7 +4947,10 @@ index ca23f4c..72bd47e 100644
 +        api["capabilities"] = LuaUtil::makeStrictReadOnly(
 +            LuaUtil::tableFromPairs<std::string, int>(lua,
 +                { { "surfaces", 1 }, { "drag", 1 }, { "transfer", 1 }, { "barter", 1 },
-+                    { "equip", 1 }, { "preview", 1 }, { "clickCapture", 1 } }));
++                    { "equip", 1 }, { "preview", 1 }, { "clickCapture", 1 },
++                    { "cursorPositionUi", 1 }, { "dragIcon", 1 },
++                    { "quickKeys", 1 }, { "serviceSurfaces", 1 },
++                    { "companionProfit", 1 } }));
 +        api["SURFACE"] = LuaUtil::makeStrictReadOnly(
 +            LuaUtil::tableFromPairs<std::string, std::string>(lua,
 +                { { "Inventory", "Inventory" }, { "Stats", "Stats" }, { "Map", "Map" },
@@ -4839,7 +5058,20 @@ index ca23f4c..72bd47e 100644
 +                { "birth", "BirthDialog" }, { "class", "ClassChoiceDialog" },
 +                { "class-generate", "ClassGenerateDialog" }, { "class-pick", "ClassPickDialog" },
 +                { "class-create", "ClassCreateDialog" }, { "review", "ReviewDialog" },
-+                { "main-menu", "MainMenu" }, { "loading", "LoadingScreen" } };
++                { "main-menu", "MainMenu" }, { "loading", "LoadingScreen" },
++                // Plausible upstream window ids -> canonical SURFACE id,
++                // so service surfaces match regardless of getWindowIdForLua.
++                { "AlchemyWindow", "Alchemy" }, { "EnchantingDialog", "EnchantingDialog" },
++                { "MerchantRepair", "MerchantRepair" }, { "Recharge", "Recharge" },
++                { "Repair", "Repair" }, { "SpellBuyingWindow", "SpellBuying" },
++                { "SpellCreationDialog", "SpellCreationDialog" },
++                { "TrainingWindow", "Training" }, { "TravelWindow", "Travel" },
++                { "DialogueWindow", "Dialogue" }, { "BookWindow", "Book" },
++                { "ScrollWindow", "Scroll" }, { "QuickKeysMenu", "QuickKeys" },
++                { "InventoryWindow", "Inventory" }, { "ContainerWindow", "Container" },
++                { "CompanionWindow", "Companion" }, { "TradeWindow", "Trade" },
++                { "ControllerButtons", "ControllerButtons" },
++                { "InventoryTabs", "InventoryTabs" } };
 +            const auto it = ids.find(name);
 +            return it != ids.end() ? it->second : name;
 +        };
@@ -4906,7 +5138,7 @@ index ca23f4c..72bd47e 100644
 +            entry["modal"] = rect.mModal;
 +            entry["pickable"] = rect.mAllowed;
 +            static const std::vector<std::string> replaceable{ "Inventory", "Stats", "Map", "Magic",
-+                "Container", "Companion", "Trade", "Dialogue", "Book", "Scroll", "QuickKeys",
++                "Container", "Companion", "Trade",
 +                "WaitDialog" };
 +            entry["replaceable"]
 +                = std::find(replaceable.begin(), replaceable.end(), id) != replaceable.end();
@@ -5045,18 +5277,25 @@ index ca23f4c..72bd47e 100644
 +                }
 +                int order = 1;
 +                int out = 1;
-+                for (const auto& rect : sortedVisible(all))
-+                {
-+                    sol::table entry = makeSurface(thisState, rect, order++);
-+                    const bool idOk = ids.empty()
-+                        || std::find(ids.begin(), ids.end(), surfaceId(rect.mName)) != ids.end();
-+                    const bool repOk = !replaceableOnly.has_value()
-+                        || entry.get<bool>("replaceable") == *replaceableOnly;
-+                    if (idOk && repOk)
-+                        list[out++] = entry;
-+                }
-+                // Registered Lua surfaces sit above vanilla, in
-+                // registration order (later = topmost).
++                const auto visibleRects = sortedVisible(all);
++                auto emitVanilla = [&](bool modal) {
++                    for (const auto& rect : visibleRects)
++                    {
++                        if (rect.mModal != modal)
++                            continue;
++                        sol::table entry = makeSurface(thisState, rect, order++);
++                        const bool idOk = ids.empty()
++                            || std::find(ids.begin(), ids.end(), surfaceId(rect.mName)) != ids.end();
++                        const bool repOk = !replaceableOnly.has_value()
++                            || entry.get<bool>("replaceable") == *replaceableOnly;
++                        if (idOk && repOk)
++                            list[out++] = entry;
++                    }
++                };
++                emitVanilla(false);
++                // Registered Lua surfaces sit above non-modal vanilla
++                // but below modal vanilla (same order as hitTest),
++                // in registration order (later = topmost).
 +                const auto luaList = luaSurfaces();
 +                for (const auto& surface : luaList)
 +                {
@@ -5067,6 +5306,7 @@ index ca23f4c..72bd47e 100644
 +                    if (idOk && repOk)
 +                        list[out++] = entry;
 +                }
++                emitVanilla(true);
 +                res["ok"] = !all.empty() || !luaList.empty();
 +                res["reason"] = (all.empty() && luaList.empty()) ? "no-rects" : "";
 +                res["generation"] = vanillaGeneration(all);
@@ -5135,6 +5375,11 @@ index ca23f4c..72bd47e 100644
 +                if (anyModal && (!best || !best->mModal))
 +                {
 +                    res["blocked"] = true;
++                    res["kind"] = "blocked";
++                    res["reason"] = "modal";
++                    for (const auto& rect : visible)
++                        if (rect.mModal)
++                            res["surface"] = makeSurface(thisState, rect, 0);
 +                    return res;
 +                }
 +                // Registered Lua surfaces are above non-modal vanilla;
@@ -5401,8 +5646,8 @@ index ca23f4c..72bd47e 100644
 +            }
 +            if (*kind == "use" || *kind == "world")
 +            {
-+                // Advisory only: vanilla doll/world drop revalidates at
-+                // completion; bound items refuse world/use drops.
++                // Advisory only: completion revalidates mode/werewolf/
++                // incapacitated/equipped/stale-source; bound refuses.
 +                res["ok"] = !info.mBound;
 +                res["reason"] = info.mBound ? "bound" : "";
 +                res["bound"] = info.mBound;
@@ -6320,10 +6565,33 @@ index 54a6d39..0e68135 100644
          {
              mTextures.clear();
 diff --git a/files/lua_api/openmw/ui.lua b/files/lua_api/openmw/ui.lua
-index b603817..b28e0aa 100644
+index b603817..f484991 100644
 --- a/files/lua_api/openmw/ui.lua
 +++ b/files/lua_api/openmw/ui.lua
-@@ -386,6 +386,96 @@
+@@ -26,10 +26,21 @@
+ -- @function [parent=#ui] setCursorPosition
+ -- @param openmw.util#Vector2 position
+ 
+---- Return the cursor position in pixels.
++--- Return the cursor position in pixels. Pollable: direct current
++-- position, not the last Lua mouseMove event, so it keeps moving
++-- over vanilla windows that deliver no mouseMove to Lua widgets.
+ -- @function [parent=#ui] getCursorPosition
+ -- @return openmw.util#Vector2
+ 
++--- Return the cursor position in Lua UI units: same space as
++-- getSurfaces rects, hitTest input and mouseMove e.position
++-- (getCursorPosition pixels divided by the GUI scaling factor).
++-- Pollable every frame on the main thread; feature-detect, do not
++-- gate on API revision. Older builds: getCursorPosition() /
++-- getViewport().scale gives the same UI-unit position.
++-- @function [parent=#ui] getCursorPositionUi
++-- @return openmw.util#Vector2
++
+ --- Set whether the mouse cursor is visible.
+ -- @function [parent=#ui] setCursorVisible
+ -- @param #boolean visible
+@@ -386,6 +397,96 @@
  -- @field openmw.util#Vector2 offset Offset of this resource in the texture. (0, 0) by default
  -- @field openmw.util#Vector2 size Size of the resource in the texture. (0, 0) by default. 0 means the whole texture size is used.
  
@@ -6420,7 +6688,7 @@ index b603817..b28e0aa 100644
  ---
  -- Register a hardware cursor backed by a texture in the virtual filesystem. Use the result as a widget's `props.cursor`, or pass it to @{#(ui).setCursor} to override all widget cursors.
  -- Registering the same name again replaces the cursor in the current Lua context (MENU or PLAYER), including for existing widgets and overrides.
-@@ -430,3 +520,216 @@
+@@ -430,3 +531,232 @@
  -- @field #number rotation Optional clockwise rotation in radians (0 by default). The hotspot is specified in the final rotated cursor canvas - rotation does not enlarge that canvas.
  
  return nil
@@ -6503,10 +6771,11 @@ index b603817..b28e0aa 100644
 +--- @return #table @{ok=#boolean,reason=#string,item=#GameObject,slot=#number}
 +
 +---
-+-- Claude-design downstream read subset (feature-detect ui.capabilities;
-+-- surfaces=1, drag/transfer/barter/equip/preview/clickCapture=0 meaning
-+-- the queued/grant/event forms are absent, synchronous old names remain).
-+-- Coordinates are GUI pixels (mousePress space), NOT Lua UI units.
++-- Downstream surface/drag subset (feature-detect ui.capabilities;
++-- surfaces/drag/transfer/barter/equip/preview/clickCapture/
++-- cursorPositionUi/dragIcon/quickKeys/serviceSurfaces/
++-- companionProfit are 1 when present).
++-- Coordinates are Lua UI units (mouseMove e.position space).
 +-- getSurfaces: visible rect-registry surfaces, dense order bottom-to-top;
 +-- no instanceId/focused/pinned/clientRect/target (omitted, not faked).
 +-- hitTest is rect-derived, not engine picking: no lua/item/holder.
@@ -6519,8 +6788,8 @@ index b603817..b28e0aa 100644
 +-- @param #table filter optional {ids=#table, replaceable=#boolean}
 +-- @return #table {ok, reason, generation, surfaces}
 +-- @function [parent=#ui] hitTest
-+-- @param #number x GUI pixels
-+-- @param #number y GUI pixels
++-- @param #number x Lua UI units
++-- @param #number y Lua UI units
 +-- @return #table {ok, reason, generation, kind, blocked, surface, layer}
 +-- ui.capabilities and ui.SURFACE are read-only tables (see above).
 +
@@ -6530,7 +6799,7 @@ index b603817..b28e0aa 100644
 +-- optional callback is a Lua function receiving
 +-- {requestId, ok, reason, dragId, count, failedIndex}; result also
 +-- via getRequestResult(requestId) and pollEvents(). Deviations from
-+-- design, named: coordinates GUI pixels not UI units; events are
++-- design, named: coordinates Lua UI units; events are
 +-- pollEvents() coalesced UiSurfacesChanged/UiDragChanged/
 +-- UiBarterChanged/UiItemClicked, not eventHandlers; grants are
 +-- ui.grantUiAccess/revokeUiAccess (not openmw.world); barter session
@@ -6637,3 +6906,18 @@ index b603817..b28e0aa 100644
 +-- @function [parent=#ui] getSurface
 +-- @param #number instanceId
 +-- @return #table surface or nil
++-- @function [parent=#ui] showDragIcon
++-- @param #GameObject item
++-- @param #number count optional
++-- @return #boolean native DragAndDrop-layer icon shown above vanilla
++-- @function [parent=#ui] hideDragIcon
++-- @function [parent=#ui] activateQuickKey
++-- @param #number index quickkey slot (assignment get/set not provided)
++-- @function [parent=#ui] getCompanionProfit
++-- @return #table {ok, hasProfit, profit, reason}
++-- Service surfaces (Alchemy/EnchantingDialog/Repair/Recharge/
++-- SpellBuying/Training/Travel/Dialogue/Book/Scroll/CountDialog)
++-- are reported in getSurfaces/hitTest with canonical SURFACE ids;
++-- their operations are not provided by this API (registry only),
++-- replaceable=false for them. Modal hitTest returns
++-- kind='blocked', reason='modal' with the modal surface.

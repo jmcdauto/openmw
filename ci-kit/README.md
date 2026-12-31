@@ -1,12 +1,12 @@
 # CI kit rev171 (exact, fork root layout)
 - `.github/workflows/openmw-ie.yml` workflow_dispatch only,
   OPENMW_REV f5641620fc052991563a42dc4b79923d0ebf1097,
-  PATCH_SHA256 93420a9080f7eccd491140701c414f821aa293d46c2be823bc219359877149f2,
+  PATCH_SHA256 556b778944c64d0c768065b9297bf13918bbc1ec735e2b0a1989f3a5f82e143c,
   BRIDGE_SHA256 9525e51779eb74b2fd03bcdc920f4b890a1db2ca70d4cd444bbd57c28f073839.
   Only change vs Run14 workflow 928075b6: PATCH_SHA256 line.
 - `ci-kit/ie-drag-paperdoll-clean.patch` = combined pristine->rev171
   patch (25 files, formerly ie-drag-paperdoll-barter-alt-book.patch
-  93420a9080f7eccd491140701c414f821aa293d46c2be823bc219359877149f2). Filename kept: workflow picks patch by this basename+pin.
+  556b778944c64d0c768065b9297bf13918bbc1ec735e2b0a1989f3a5f82e143c). Filename kept: workflow picks patch by this basename+pin.
 - `ci-kit/drag-bridge.lua` unchanged 9525e517. `ci-kit/INSTALL-PROOF.md`
   rev171. Root `.gitattributes`: *.patch -text, ci-kit/*.patch -text.
 Submit: commit these at fork root (overwrite every other

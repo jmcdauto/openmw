@@ -3219,7 +3219,7 @@ index 5553d63..de0681f 100644
 +
  }
 diff --git a/apps/openmw/mwgui/inventorywindow.hpp b/apps/openmw/mwgui/inventorywindow.hpp
-index c4c9ce2..10d5c13 100644
+index c4c9ce2..93554e5 100644
 --- a/apps/openmw/mwgui/inventorywindow.hpp
 +++ b/apps/openmw/mwgui/inventorywindow.hpp
 @@ -10,13 +10,23 @@
@@ -3333,6 +3333,17 @@ index c4c9ce2..10d5c13 100644
 +        LuaUseResult equipItemForLua(const MWWorld::Ptr& actor, const MWWorld::Ptr& item, bool unequip);
 +        LuaUseResult checkUseItemForLua(const MWWorld::Ptr& actor, const MWWorld::Ptr& item);
 +        LuaUseResult unequipSlotsForLua(const MWWorld::Ptr& actor, const std::vector<int>& slots);
++        struct CharacterPreviewInfo
++        {
++            int mWidth = 0;
++            int mHeight = 0;
++            float mUvRight = 0.f;
++            float mUvTop = 0.f;
++            // Shared ownership: a Lua resource holding this keeps the MyGUI
++            // texture alive past InventoryWindow clear/destruction (content
++            // then frozen; refresh-per-frame while alive, see ui.lua docs).
++            std::shared_ptr<MyGUI::ITexture> mTexture;
++        };
 +        // Separate actor preview (companion/mannequin doll): own RTT/texture,
 +        // never resizes player/vanilla previews. Actor must be player, the
 +        // open companion, or an actor in the open container (mannequin/corpse).
@@ -3351,17 +3362,6 @@ index c4c9ce2..10d5c13 100644
          void pickUpObject(MWWorld::Ptr object);
  
          MWWorld::Ptr getAvatarSelectedItem(int x, int y);
-+        struct CharacterPreviewInfo
-+        {
-+            int mWidth = 0;
-+            int mHeight = 0;
-+            float mUvRight = 0.f;
-+            float mUvTop = 0.f;
-+            // Shared ownership: a Lua resource holding this keeps the MyGUI
-+            // texture alive past InventoryWindow clear/destruction (content
-+            // then frozen; refresh-per-frame while alive, see ui.lua docs).
-+            std::shared_ptr<MyGUI::ITexture> mTexture;
-+        };
 +        // Main-thread only (all GUI/Lua UI calls are). Refresh restores the vanilla
 +        // viewport/UV afterwards so the shared preview is never left resized.
 +        CharacterPreviewInfo refreshCharacterPreviewForLua(int width, int height);

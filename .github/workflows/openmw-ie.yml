@@ -1,0 +1,442 @@
+name: openmw-ie-clean
+# Layout in the fork (exact): this file at .github/workflows/openmw-ie.yml,
+# patch at ci-kit/ie-drag-paperdoll-clean.patch, root .gitattributes with
+# "*.patch -text" and "ci-kit/*.patch -text".
+# VERIFY-V4: fork master DIVERGED from OPENMW_REV (864 ahead / 34 behind),
+# so no ancestor check can ever pass and building fork HEAD is WRONG.
+# Kit (this workflow+patch) checks out to kit/; build source checks out
+# EXACT OPENMW_REV from upstream OpenMW/openmw to src/; HEAD==OPENMW_REV
+# asserted; patch applied on exact tree; kit retained untouched.
+# Dependency route mirrors upstream .github/workflows/windows.yml at that
+# revision (vcpkg deps pack + Qt/aqt + MSVC + Ninja).
+# Residual: actions are tag-pinned, not SHA-pinned; verify tags (esp.
+# gha-setup-ninja@v5) and SHA-pin before trusting a release build.
+on: [workflow_dispatch]
+permissions:
+  contents: read
+env:
+  OPENMW_REV: f5641620fc052991563a42dc4b79923d0ebf1097
+  PATCH_SHA256: f6601513ffe27ec51040f425f190e6d43a83797c89393cc89c15d311c4b88d10
+  BRIDGE_SHA256: 9525e51779eb74b2fd03bcdc920f4b890a1db2ca70d4cd444bbd57c28f073839
+  MSVC: "2022"
+  AQT_VER: v3.1.15
+  QT_ARCH: win64_msvc2019_64
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 180
+    steps:
+      - name: Checkout kit (dispatched fork branch, retained)
+        uses: actions/checkout@v4
+        with: {path: kit, fetch-depth: 1}
+      - name: Checkout exact OpenMW rev (build source)
+        uses: actions/checkout@v4
+        with:
+          repository: OpenMW/openmw
+          ref: f5641620fc052991563a42dc4b79923d0ebf1097
+          path: src
+          fetch-depth: 1
+      - name: Verify exact rev, patch pin (kit layout), CRLF guard, apply to src
+        shell: pwsh
+        run: |
+          # VERIFY-V4 marker: if a failure log lacks this line, an OLD
+          # workflow is live in the fork (re-upload root .github/workflows/
+          # openmw-ie.yml, commit, dispatch NEW run; never re-run old).
+          Write-Host "VERIFY-V4 exact-rev src checkout; kit retained; no ancestor check"
+          # GA pwsh prepends ErrorActionPreference=stop; with native-command
+          # error preference a non-zero git (merge-base/apply --check) can
+          # abort before our handling. Disable both; explicit throw only.
+          $ErrorActionPreference = 'Continue'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $kitHead = git -C kit rev-parse HEAD
+          $srcHead = git -C src rev-parse HEAD
+          Write-Host "KIT_HEAD=$kitHead SRC_HEAD=$srcHead OPENMW_REV=$env:OPENMW_REV"
+          if ($srcHead -ne $env:OPENMW_REV) { throw "EXACT-REV: src HEAD $srcHead != OPENMW_REV $env:OPENMW_REV (diverged/wrong checkout; refusing to build)" }
+          Write-Host "EXACT_REV=yes"
+          echo "HEAD_SHA=$srcHead" >> $env:GITHUB_ENV
+          echo "KIT_SHA=$kitHead" >> $env:GITHUB_ENV
+          # CRLF working tree (autocrlf checkout) breaks git apply context
+          # match. Runner is disposable: force LF checkout from index first.
+          git -C src config core.autocrlf false
+          git -C src checkout-index -f -a
+          if ($LASTEXITCODE) { Write-Host "WARN checkout-index exit=$LASTEXITCODE (continuing)" }
+          # Candidates: kit tree only (src is pristine upstream, no kit).
+          $all = @(git -C kit ls-files --cached --others --exclude-standard | ForEach-Object { "kit/$_" })
+          Write-Host "tracked+untracked files: $($all.Count)"
+          function NormHash($path) {
+            $bytes = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $path).Path)
+            $norm = New-Object IO.MemoryStream; $cr = 0
+            for ($i = 0; $i -lt $bytes.Length; $i++) {
+              if ($bytes[$i] -eq 13) { $cr++; if ($i + 1 -lt $bytes.Length -and $bytes[$i + 1] -eq 10) { continue }; $norm.WriteByte(10) }
+              else { $norm.WriteByte($bytes[$i]) }
+            }
+            $nb = $norm.ToArray(); $sha = [Security.Cryptography.SHA256]::Create()
+            $raw = ([BitConverter]::ToString($sha.ComputeHash($bytes))).Replace('-','').ToLower()
+            $nh = ([BitConverter]::ToString($sha.ComputeHash($nb))).Replace('-','').ToLower()
+            Write-Host "CANDIDATE $path raw=$raw normalized=$nh CR=$cr bytes=$($bytes.Length)->$($nb.Length)"
+            return @{ Raw = $raw; Norm = $nh; Bytes = $nb }
+          }
+          # Pick by CONTENT pin among ALL copies: a stale ci-kit/ copy no
+          # longer shadows a correct root copy (or vice versa).
+          function PickByPin($basename, $pin, $dest) {
+            $cands = @($all | Where-Object { [IO.Path]::GetFileName($_) -eq $basename })
+            if (-not $cands) { throw "TAMPER/MISSING: no $basename anywhere in repo - upload bundle at root, dispatch NEW run" }
+            foreach ($c in $cands) {
+              if (-not (Test-Path -LiteralPath $c)) { Write-Host "absent-on-disk $c"; continue }
+              $h = NormHash $c
+              if ($h.Norm -eq $pin) {
+                New-Item -ItemType Directory -Force (Split-Path $dest) | Out-Null
+                [IO.File]::WriteAllBytes((Join-Path (Get-Location) $dest), $h.Bytes)
+                Write-Host "PIN-MATCH $c -> $dest (LF-normalized)"
+                return @{ Path = $dest; Raw = $h.Raw }
+              }
+            }
+            throw "TAMPER/STALE: no $basename copy matches pin $pin (all candidate hashes logged above) - wrong/stale upload"
+          }
+          $patch = PickByPin "ie-drag-paperdoll-clean.patch" $env:PATCH_SHA256 "ci-kit/ie-drag-paperdoll-clean.patch"
+          $bridge = PickByPin "drag-bridge.lua" $env:BRIDGE_SHA256 "ci-kit/drag-bridge.lua"
+          echo "PATCH_RAW_SHA256=$($patch.Raw)" >> $env:GITHUB_ENV
+          # Proof doc is layout, never a verify failure: stage any copy,
+          # else synthesize minimal (later steps require the file).
+          $proof = @($all | Where-Object { [IO.Path]::GetFileName($_) -eq "INSTALL-PROOF.md" -and (Test-Path -LiteralPath $_) }) | Select-Object -First 1
+          if ($proof -and $proof -ne "ci-kit/INSTALL-PROOF.md") { New-Item -ItemType Directory -Force ci-kit | Out-Null; Copy-Item -Force -LiteralPath $proof "ci-kit/INSTALL-PROOF.md"; Write-Host "staged proof $proof" }
+          elseif (-not (Test-Path "ci-kit/INSTALL-PROOF.md")) {
+            Write-Host "WARN INSTALL-PROOF.md absent everywhere; synthesizing minimal"
+            "# Install proof (synthesized in CI: original absent)`nSide-by-side only, copied save, rollback = delete folder. See CI-ID.txt/hashes-all.txt." | Out-File -Width 4096 "ci-kit/INSTALL-PROOF.md"
+          }
+          $patchAbs = (Resolve-Path -LiteralPath $patch.Path).Path
+          git -C src apply --check $patchAbs
+          if ($LASTEXITCODE -eq 0) {
+            git -C src apply $patchAbs; if ($LASTEXITCODE) { throw "APPLY failed after clean check" }
+            Write-Host "APPLIED exact on src $env:OPENMW_REV"
+          } else {
+            git -C src apply --reverse --check $patchAbs
+            if ($LASTEXITCODE -eq 0) { Write-Host "patch already applied in src; skipping apply" }
+            else {
+              git -C src apply --check --ignore-whitespace $patchAbs
+              if ($LASTEXITCODE -eq 0) {
+                Write-Host "WARN exact apply-check failed, ignore-whitespace passes (CRLF tree); applying that way"
+                git -C src apply --ignore-whitespace $patchAbs; if ($LASTEXITCODE) { throw "APPLY ignore-whitespace failed" }
+              } else {
+                git -C src apply --check -v $patchAbs
+                throw "APPLY-CHECK failed exact+reverse+ignore-whitespace on exact rev (verbose log above)"
+              }
+            }
+          }
+          # Kit retained: staged ci-kit at workspace root, kit/ untouched.
+          if (-not (Test-Path ci-kit/ie-drag-paperdoll-clean.patch)) { throw "staged patch missing" }
+          Write-Host "VERIFY-V4 PASS"
+      - shell: bash
+        name: Deps versions env
+        run: sed '/^\s*#/d; /^\s*$/d' "${{ github.workspace }}/src/CI/deps_versions.msvc.sh" >> $GITHUB_ENV
+      - name: Create dependency directories
+        run: |
+          mkdir -p ${{ github.workspace }}/deps
+          mkdir -p ${{ github.workspace }}/deps/Qt
+      - name: Download prebuilt vcpkg packages
+        working-directory: ${{ github.workspace }}/deps
+        run: |
+          $MANIFEST = "vcpkg-x64-windows-${{ env.MSVC }}-${{ env.VCPKG_TAG }}-manifest.txt"
+          curl --fail --retry 3 -L -o "$MANIFEST" "https://gitlab.com/OpenMW/openmw-deps/-/raw/main/windows/$MANIFEST"
+          if ($LASTEXITCODE) { throw "manifest download failed" }
+          $lines = Get-Content "$MANIFEST"; $URL = $lines[0]; $split = -split $lines[1]
+          $HASH = $split[0]; $FILE = $split[1]
+          curl --fail --retry 3 -L -o "$FILE" "$URL"; if ($LASTEXITCODE) { throw "deps download failed" }
+          if ((Get-FileHash "$FILE" -Algorithm SHA512).Hash -ne $HASH) { throw "deps SHA512 mismatch" }
+          echo "archive=$FILE" >> $env:GITHUB_ENV
+          echo "DEPS_SHA512=$HASH" >> $env:GITHUB_ENV
+          echo "DEPS_URL=$URL" >> $env:GITHUB_ENV
+      - name: Extract vcpkg packages
+        working-directory: ${{ github.workspace }}/deps
+        run: 7z x -y -ovcpkg-x64-windows-${{ env.MSVC }}-${{ env.VCPKG_TAG }} $env:archive
+      # No Qt cache: a cache keyed without arch/aqt version served stale Qt;
+      # fresh aqt install each run is slower but exact (arch+aqt recorded).
+      - name: Install Qt with aqt
+        working-directory: ${{ github.workspace }}/deps/Qt
+        run: |
+          curl --fail --retry 3 -L -o aqt_x64.exe https://github.com/miurahr/aqtinstall/releases/download/${{ env.AQT_VER }}/aqt_x64.exe
+          .\aqt_x64.exe install-qt windows desktop ${{ env.QT_VER }} ${{ env.QT_ARCH }}
+          if ($LASTEXITCODE) { throw "Qt install failed" }
+      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: seanmiddleditch/gha-setup-ninja@v5
+      - name: Configure OpenMW
+        run: >
+          cmake -S src -B ${{ github.workspace }}/build -G Ninja
+          -D CMAKE_BUILD_TYPE=RelWithDebInfo
+          -D CMAKE_TOOLCHAIN_FILE='${{ github.workspace }}/deps/vcpkg-x64-windows-${{ env.MSVC }}-${{ env.VCPKG_TAG }}/scripts/buildsystems/vcpkg.cmake'
+          -D CMAKE_PREFIX_PATH='${{ github.workspace }}/deps/Qt/${{ env.QT_VER }}/msvc2019_64'
+          -D LuaJit_INCLUDE_DIR='${{ github.workspace }}/deps/vcpkg-x64-windows-${{ env.MSVC }}-${{ env.VCPKG_TAG }}/installed/x64-windows/include/luajit'
+          -D LuaJit_LIBRARY='${{ github.workspace }}/deps/vcpkg-x64-windows-${{ env.MSVC }}-${{ env.VCPKG_TAG }}/installed/x64-windows/lib/lua51.lib'
+          -D BUILD_BENCHMARKS=OFF -D BUILD_TESTING=ON -D BUILD_COMPONENTS_TESTS=ON
+          -D BUILD_OPENMW_TESTS=ON -D BUILD_OPENCS_TESTS=OFF
+          -D OPENMW_USE_SYSTEM_SQLITE3=OFF -D OPENMW_USE_SYSTEM_YAML_CPP=OFF
+          -D OPENMW_LTO_BUILD=ON -D CMAKE_EXPORT_COMPILE_COMMANDS=ON
+      - name: Build openmw target
+        run: cmake --build ${{ github.workspace }}/build --target openmw
+      - name: Build and run tests (ctest gate, no masking)
+        shell: pwsh
+        run: |
+          $build = "${{ github.workspace }}/build"
+          # Exact upstream test targets (fuzzy 'test' matching also built
+          # niftest, which is not a test suite). Missing target = fail.
+          foreach ($t in @("components-tests","openmw-tests")) {
+            cmake --build $build --target $t
+            if ($LASTEXITCODE) { throw "test target build failed/missing: $t" }
+            if (-not (Test-Path "$build/$t.exe")) { throw "test exe missing: $t.exe" }
+          }
+          # Run10: both suites died 0xc0000135 (DLL not found). vcpkg DLLs
+          # were already copied+PATH; the missing set is Qt: test exes link
+          # Qt6 (via components) but deps/Qt/.../bin was never copied or on
+          # PATH. Copy Qt+vcpkg DLLs beside the test exes AND prepend both
+          # bins to PATH; missing Qt bin/Core = loud fail, never masked.
+          $vcpkg = "${{ github.workspace }}/deps/vcpkg-x64-windows-${{ env.MSVC }}-${{ env.VCPKG_TAG }}/installed/x64-windows"
+          $bin = "$vcpkg/bin"
+          $qtRoot = "${{ github.workspace }}/deps/Qt/${{ env.QT_VER }}/msvc2019_64"
+          $qtBin = "$qtRoot/bin"
+          if (-not (Test-Path "$qtBin/Qt6Core.dll")) { throw "Qt6Core.dll missing in $qtBin (aqt layout changed?)" }
+          if (-not (Test-Path $bin)) { throw "vcpkg bin missing: $bin" }
+          # Run11: STILL 0xc0000135 both suites after Qt+vcpkg-bin copy+PATH,
+          # so the missing DLL is in neither bin (candidates: MSVC CRT,
+          # soft_oal vs OpenAL32 name, DLLs in vcpkg subdirs/lib, Qt plugin
+          # deps). Fix-all: recursive copy of every non-debug DLL from the
+          # whole vcpkg tree + Qt bin + build subdirs beside the exes
+          # (first copy wins, never overwrite), MSVC redist CRT, OpenAL
+          # rename, then a dumpbin dependents CLOSURE check that fails
+          # listing every unresolved DLL before ctest runs.
+          $copied = @{}
+          function CopyDlls($root, $label) {
+            if (-not (Test-Path $root)) { Write-Host "copyDlls skip absent $label $root"; return }
+            $n = 0
+            Get-ChildItem $root -Recurse -Filter *.dll -ErrorAction SilentlyContinue |
+              Where-Object { $_.FullName -notmatch '\\debug\\' -and $_.DirectoryName -ne $build } |
+              ForEach-Object {
+                if (-not $copied.ContainsKey($_.Name.ToLower()) -and -not (Test-Path "$build/$($_.Name)")) {
+                  Copy-Item $_.FullName "$build/$($_.Name)"; $copied[$_.Name.ToLower()] = $_.FullName; $n++
+                }
+              }
+            Write-Host "copyDlls $label from $root added=$n"
+          }
+          CopyDlls $bin "vcpkg-bin"
+          CopyDlls $vcpkg "vcpkg-tree"
+          CopyDlls $qtBin "qt-bin"
+          CopyDlls $build "build-subdirs"
+          CopyDlls "${{ github.workspace }}/deps" "deps-tree"
+          # MSVC CRT redist (vcruntime140/MSVCP140/...): runner System32 has
+          # it, a clean Jack PC may not; ship it beside the exes.
+          $redistRoots = @()
+          if ($env:VCToolsRedistDir) { $redistRoots += $env:VCToolsRedistDir }
+          $redistRoots += "C:/Program Files/Microsoft Visual Studio/2022/Enterprise/VC/Redist/MSVC"
+          $redistRoots += "C:/Program Files/Microsoft Visual Studio/2022/Professional/VC/Redist/MSVC"
+          $redistRoots += "C:/Program Files/Microsoft Visual Studio/2022/Community/VC/Redist/MSVC"
+          foreach ($r in $redistRoots) {
+            # x64 CRT dirs only: first-wins must never grab x86/arm64 CRT.
+            if (Test-Path $r) { Get-ChildItem $r -Recurse -Directory -Filter "Microsoft.VC*.CRT" -ErrorAction SilentlyContinue |
+              Where-Object { $_.FullName -match '\\x64\\' } | ForEach-Object { CopyDlls $_.FullName "msvc-redist-x64" } }
+          }
+          if (-not (Test-Path "$build/vcruntime140.dll")) { Write-Host "WARN vcruntime140.dll not copied (redist not found); closure check will judge" }
+          # openal-soft sometimes ships soft_oal.dll; loader wants OpenAL32.
+          if ((Test-Path "$build/soft_oal.dll") -and -not (Test-Path "$build/OpenAL32.dll")) {
+            Copy-Item "$build/soft_oal.dll" "$build/OpenAL32.dll"; Write-Host "renamed soft_oal.dll -> OpenAL32.dll"
+          }
+          if (Test-Path "$qtRoot/plugins/platforms") { New-Item -ItemType Directory -Force "$build/platforms" | Out-Null; Copy-Item -Recurse -Force "$qtRoot/plugins/platforms/*" "$build/platforms" }
+          $env:QT_PLUGIN_PATH = "$qtRoot/plugins"
+          $env:PATH = "$qtBin;$bin;$build;$env:PATH"
+          # Run11 exact dependents (openmw-tests): name-check each in
+          # build root so the log directly shows which of the 177 copied
+          # DLLs was absent (suspects icu*78, av*-62/60, boost vc143).
+          $expected = @("OpenAL32.dll","avcodec-62.dll","avformat-62.dll","avutil-60.dll","swresample-6.dll","osgParticle.dll","osgViewer.dll","osgShadow.dll","osgAnimation.dll","osgDB.dll","osgUtil.dll","osg.dll","boost_program_options-vc143-mt-x64-1_90.dll","SDL2.dll","MyGUIEngine.dll","lua51.dll","lz4.dll","icuuc78.dll","icuin78.dll","icudt78.dll","zlib1.dll","Qt6Widgets.dll","Qt6Core.dll","Qt6Gui.dll","MSVCP140.dll","VCRUNTIME140.dll","VCRUNTIME140_1.dll")
+          foreach ($e in $expected) { Write-Host "expected $e present=$(Test-Path "$build/$e")" }
+          $buildDlls = @(Get-ChildItem $build -Filter *.dll)
+          Write-Host "test DLLs: qtBin=$qtBin vcpkgBin=$bin buildDlls=$($buildDlls.Count)"
+          Write-Host ("build DLL list: " + (($buildDlls | Sort-Object Name | ForEach-Object Name) -join ", "))
+          # Dependents closure: walk dumpbin /dependents from both exes
+          # through every resolved DLL; unresolved non-system = loud fail
+          # with the exact missing names (self-diagnosing, no guessing).
+          $searchDirs = @($build, $qtBin, $bin, "$env:SystemRoot/System32", "$env:SystemRoot/SysWOW64") + ($env:PATH -split ';' | Where-Object { $_ })
+          function ResolveDll($name) {
+            foreach ($d in $searchDirs) { if ($d -and (Test-Path "$d/$name")) { return "$d/$name" } }
+            return $null
+          }
+          $seen = @{}; $missing = @{}; $queue = [Collections.Queue]::new()
+          foreach ($t in @("components-tests","openmw-tests")) { $queue.Enqueue("$build/$t.exe") }
+          while ($queue.Count) {
+            $f = $queue.Dequeue(); $key = [IO.Path]::GetFileName($f).ToLower()
+            if ($seen.ContainsKey($key)) { continue }; $seen[$key] = $true
+            $deps = @(dumpbin /dependents $f 2>$null | Select-String -Pattern '^\s+(\S+\.dll)\s*$' | ForEach-Object { $_.Matches[0].Groups[1].Value })
+            Write-Host "dependents $([IO.Path]::GetFileName($f)): $($deps -join ', ')"
+            foreach ($d in $deps) {
+              if ($d -match '^(api-ms-|ext-ms-)') { continue }
+              $r = ResolveDll $d
+              if ($r) { if ($r -notmatch 'System32|SysWOW64') { $queue.Enqueue($r) } }
+              else { $missing[$d.ToLower()] = $d }
+            }
+          }
+          if ($missing.Count) { throw "MISSING DLLS (closure): $(($missing.Values | Sort-Object) -join ', ')" }
+          Write-Host "DLL closure OK: $($seen.Count) files walked, 0 missing"
+          # Registration comes from enable_testing()+add_test() in the patch;
+          # zero or missing suites fail, never masked.
+          $listed = ctest --test-dir $build -N
+          Write-Host ($listed -join "`n")
+          $joined = $listed -join "`n"
+          if ($joined -match 'Total Tests: 0') { throw "ctest registered zero tests" }
+          foreach ($t in @("components-tests","openmw-tests")) {
+            if ($joined -notmatch [regex]::Escape($t)) { throw "ctest missing registered test: $t" }
+          }
+          ctest --test-dir $build --output-on-failure
+          if ($LASTEXITCODE) { throw "ctest failed" }
+      - name: Copy DLLs, require exe/osgPlugins, smoke, hash everything shipped
+        shell: pwsh
+        run: |
+          $build = "${{ github.workspace }}/build"
+          $exe = "$build/openmw.exe"
+          # Run12: ctest PASSED 2/2, closure 41/0, packaging died 1s:
+          # Copy-Item platforms, build/platforms already exists (test step
+          # created it). Copy-Item -Recurse <dir> <parent> is NOT idempotent
+          # when <parent>/<dir> exists. Every directory copy below merges
+          # contents into a -Force-created destination instead; every file
+          # copy is -Force; artifact/ is wiped first so no stale file ships.
+          function CopyDirMerge($src, $destDir) {
+            New-Item -ItemType Directory -Force $destDir | Out-Null
+            Copy-Item -Recurse -Force "$src/*" $destDir
+          }
+          if (-not (Test-Path $exe)) { throw "openmw.exe missing after build (no masking)" }
+          $vcpkg = "${{ github.workspace }}/deps/vcpkg-x64-windows-${{ env.MSVC }}-${{ env.VCPKG_TAG }}/installed/x64-windows"
+          $bin = "$vcpkg/bin"
+          # Run11 fix-all also for shipped exe: recursive non-debug DLLs
+          # from whole vcpkg tree (first wins), MSVC redist, OpenAL rename.
+          Get-ChildItem $vcpkg -Recurse -Filter *.dll -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -notmatch '\\debug\\' } |
+            ForEach-Object { if (-not (Test-Path "$build/$($_.Name)")) { Copy-Item $_.FullName "$build/$($_.Name)" } }
+          $redistRoots = @()
+          if ($env:VCToolsRedistDir) { $redistRoots += $env:VCToolsRedistDir }
+          $redistRoots += "C:/Program Files/Microsoft Visual Studio/2022/Enterprise/VC/Redist/MSVC"
+          foreach ($r in $redistRoots) {
+            if (Test-Path $r) { Get-ChildItem $r -Recurse -Filter *.dll | Where-Object { $_.FullName -match 'x64' } |
+              ForEach-Object { if (-not (Test-Path "$build/$($_.Name)")) { Copy-Item $_.FullName "$build/$($_.Name)" } } }
+          }
+          if ((Test-Path "$build/soft_oal.dll") -and -not (Test-Path "$build/OpenAL32.dll")) {
+            Copy-Item "$build/soft_oal.dll" "$build/OpenAL32.dll"; Write-Host "renamed soft_oal.dll -> OpenAL32.dll"
+          }
+          # Same Run10 root cause for the shipped exe: openmw links Qt6 via
+          # components, so Qt DLLs (+platform plugin) must ship beside it or
+          # the staged/Jack copy dies 0xc0000135. Missing Qt = loud fail.
+          $qtRoot = "${{ github.workspace }}/deps/Qt/${{ env.QT_VER }}/msvc2019_64"
+          if (-not (Test-Path "$qtRoot/bin/Qt6Core.dll")) { throw "Qt6Core.dll missing in $qtRoot/bin" }
+          Copy-Item -Force "$qtRoot/bin/*.dll" $build
+          if (Test-Path "$qtRoot/plugins/platforms") { CopyDirMerge "$qtRoot/plugins/platforms" "$build/platforms" }
+          $osg = Get-ChildItem $bin -Directory -Filter "osgPlugins-*"
+          if (-not $osg) { throw "osgPlugins dir missing in deps bin" }
+          foreach ($d in $osg) { CopyDirMerge $d.FullName "$build/$($d.Name)" }
+          $osgDlls = Get-ChildItem $build -Recurse -Filter *.dll | Where-Object { $_.FullName -match "osgPlugins" }
+          if (-not $osgDlls) { throw "no osgPlugins dlls copied" }
+          $rootDlls = Get-ChildItem $build -Filter *.dll
+          if ($rootDlls.Count -lt 5) { throw "too few root dlls copied: $($rootDlls.Count)" }
+          if (-not (Test-Path ci-kit/INSTALL-PROOF.md)) { throw "INSTALL-PROOF.md missing" }
+          if (-not (Test-Path "$build/openmw.pdb")) { throw "openmw.pdb missing (no silent absence)" }
+          if (-not (Test-Path ci-kit/drag-bridge.lua)) { throw "drag-bridge.lua missing from ci-kit" }
+          & $exe --version; if ($LASTEXITCODE) { throw "smoke --version failed" }
+          # Per-file checks + hash ALL shipped files (exe, dlls, osgPlugins).
+          $shipped = @($exe) + @(Get-ChildItem $build -Recurse -Filter *.dll | ForEach-Object FullName)
+          $lines = foreach ($f in $shipped) {
+            if (-not (Test-Path $f) -or (Get-Item $f).Length -eq 0) { throw "shipped file missing/empty: $f" }
+            $rel = $f.Substring($build.Length + 1)
+            "$((Get-FileHash $f -Algorithm SHA256).Hash.ToLower())  $rel"
+          }
+          $lines | Out-File -Width 4096 hashes.txt
+          # Flat staging: one unzip, no nested build/ci-kit navigation for Jack.
+          if (Test-Path artifact) { Remove-Item -Recurse -Force artifact }
+          New-Item -ItemType Directory -Force artifact | Out-Null
+          Copy-Item -Force $exe artifact/; Copy-Item -Force "$build/openmw.pdb" artifact/; Copy-Item -Force $build/*.dll artifact/
+          if (Test-Path "$build/platforms") { CopyDirMerge "$build/platforms" "artifact/platforms" }
+          foreach ($d in $osg) { CopyDirMerge "$build/$($d.Name)" "artifact/$($d.Name)" }
+          Copy-Item -Force ci-kit/INSTALL-PROOF.md artifact/; Copy-Item -Force ci-kit/drag-bridge.lua artifact/
+          @(
+            "openmw_rev $env:OPENMW_REV"
+            "head_sha $env:HEAD_SHA"
+            "kit_sha $env:KIT_SHA"
+            "github_sha ${{ github.sha }}"
+            "patch_sha256 $env:PATCH_SHA256"
+            "patch_raw_sha256 $env:PATCH_RAW_SHA256"
+            "deps_url $env:DEPS_URL"
+            "deps_sha512 $env:DEPS_SHA512"
+            "qt ${{ env.QT_VER }} ${{ env.QT_ARCH }} aqt ${{ env.AQT_VER }}"
+            "run ${{ github.run_id }}/${{ github.run_attempt }}"
+          ) | Out-File -Width 4096 CI-ID.txt
+          Copy-Item -Force hashes.txt artifact/; Copy-Item -Force CI-ID.txt artifact/
+          # Run13: staged check threw on hashes.txt: shipped but excluded
+          # from hashes-all, so "unlisted". Only hashes-all excludes itself
+          # (self-reference); hashes.txt/CI-ID/proof/bridge all listed.
+          # -Width 4096 everywhere: default 80 wraps long osgPlugins paths,
+          # corrupting hash lines for the staged parser.
+          Get-ChildItem artifact -Recurse -File | Where-Object { $_.Name -ne "hashes-all.txt" } | ForEach-Object {
+            "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.FullName.Substring((Resolve-Path artifact).Path.Length + 1))"
+          } | Out-File -Width 4096 artifact/hashes-all.txt
+      - name: Exercise staged package as an install (hashes + staged exe)
+        shell: pwsh
+        run: |
+          # The package/installer path must be exercised, not just uploaded:
+          # copy the flat artifact to a fresh folder, verify every
+          # hashes-all.txt entry, check for unlisted/nested files, and run
+          # the staged exe (DLLs beside it) exactly as Jack's copy would.
+          $dest = Join-Path $env:RUNNER_TEMP "OpenMW-IE-test"
+          if (Test-Path $dest) { Remove-Item -Recurse -Force $dest }
+          New-Item -ItemType Directory -Force $dest | Out-Null
+          Copy-Item -Recurse -Force artifact/* $dest
+          if (Test-Path (Join-Path $dest "artifact")) { throw "nested artifact dir in package" }
+          foreach ($req in @("openmw.exe","openmw.pdb","INSTALL-PROOF.md","drag-bridge.lua","hashes.txt","hashes-all.txt","CI-ID.txt")) {
+            if (-not (Test-Path (Join-Path $dest $req))) { throw "staged package missing $req" }
+          }
+          if (-not (Get-ChildItem $dest -Directory -Filter "osgPlugins-*")) { throw "staged package missing osgPlugins" }
+          if (-not (Test-Path (Join-Path $dest "platforms/qwindows.dll"))) { throw "staged package missing platforms/qwindows.dll (Qt plugin)" }
+          if (@(Get-ChildItem $dest -Filter *.dll).Count -lt 5) { throw "staged package too few root DLLs" }
+          $listed = @{}
+          foreach ($line in Get-Content (Join-Path $dest "hashes-all.txt")) {
+            if ($line -match '^([0-9a-f]{64})\s+(.+)$') { $listed[$Matches[2]] = $Matches[1] }
+            elseif ($line.Trim()) { throw "hashes-all.txt unparseable line: $line" }
+          }
+          if ($listed.Count -eq 0) { throw "hashes-all.txt empty/unparseable" }
+          foreach ($rel in $listed.Keys) {
+            $f = Join-Path $dest $rel
+            if (-not (Test-Path $f)) { throw "hashes-all lists missing file: $rel" }
+            $h = (Get-FileHash $f -Algorithm SHA256).Hash.ToLower()
+            if ($h -ne $listed[$rel]) { throw "staged hash mismatch: $rel" }
+          }
+          Get-ChildItem $dest -Recurse -File | ForEach-Object {
+            $rel = $_.FullName.Substring($dest.Length + 1)
+            if ($rel -ne "hashes-all.txt" -and -not $listed.ContainsKey($rel)) {
+              throw "staged file not in hashes-all.txt: $rel"
+            }
+          }
+          # Audit: hashes.txt itself must parse + verify (width-wrap guard),
+          # no empty staged file, CI-ID carries rev+patch pin.
+          $hcount = 0
+          foreach ($line in Get-Content (Join-Path $dest "hashes.txt")) {
+            if ($line -match '^([0-9a-f]{64})\s+(.+)$') {
+              $hcount++; $f = Join-Path $dest $Matches[2]
+              if (-not (Test-Path $f)) { throw "hashes.txt lists missing file: $($Matches[2])" }
+              if ((Get-FileHash $f -Algorithm SHA256).Hash.ToLower() -ne $Matches[1]) { throw "hashes.txt mismatch: $($Matches[2])" }
+            } elseif ($line.Trim()) { throw "hashes.txt unparseable line: $line" }
+          }
+          if ($hcount -eq 0) { throw "hashes.txt empty/unparseable" }
+          Get-ChildItem $dest -Recurse -File | ForEach-Object { if ($_.Length -eq 0) { throw "staged empty file: $($_.FullName)" } }
+          $ciid = Get-Content (Join-Path $dest "CI-ID.txt") -Raw
+          if ($ciid -notmatch 'openmw_rev [0-9a-f]{40}' -or $ciid -notmatch 'patch_sha256 [0-9a-f]{64}') { throw "CI-ID.txt missing rev/patch pin" }
+          & (Join-Path $dest "openmw.exe") --version
+          if ($LASTEXITCODE) { throw "staged openmw.exe --version failed" }
+      # Single artifact = one download/unzip for Jack (minimal clicks).
+      # Anti-masking is in the pwsh step above: it throws before upload if
+      # exe, root dlls, osgPlugins dlls or INSTALL-PROOF.md are missing.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openmw-ie-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifact/**
+          if-no-files-found: error
+      - name: Upload logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: openmw-ie-logs-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            build/CMakeCache.txt
+            build/**/*.log
+          if-no-files-found: ignore

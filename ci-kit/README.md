@@ -1,11 +1,11 @@
-# CI29 kit conclusive-fix2 rev174 — HELD, compile-probe only
+# CI30 kit conclusive-fix3 rev174 — HELD, compile-probe only
 Do NOT submit without Jack go. No activation/install from this kit.
 - `.github/workflows/openmw-ie.yml` workflow_dispatch only,
   OPENMW_REV f5641620fc052991563a42dc4b79923d0ebf1097,
-  PATCH_SHA256 1fd69409b80dd0825a7354b0d9cfa1a3d045c08174b9a18d9724d19c22074c2b,
+  PATCH_SHA256 436f9fa6665dfe559879fae6b4444844e4879771d2112deddc98d8b88188123a,
   BRIDGE_SHA256 9525e51779eb74b2fd03bcdc920f4b890a1db2ca70d4cd444bbd57c28f073839.
 - `ci-kit/ie-drag-paperdoll-clean.patch` = combined pristine->rev174
-  conclusive-fix2 patch (26 files, 1fd69409b80dd0825a7354b0d9cfa1a3d045c08174b9a18d9724d19c22074c2b).
+  conclusive-fix3 patch (26 files, 436f9fa6665dfe559879fae6b4444844e4879771d2112deddc98d8b88188123a).
   Filename kept: workflow picks patch by this basename+pin.
   Byte-equal to engine/engine-patch/ie-engine-conclusive.patch.
 - `ci-kit/drag-bridge.lua` unchanged 9525e517.

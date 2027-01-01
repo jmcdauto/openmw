@@ -2,7 +2,7 @@
 Never overwrite Jack's install. Rollback = delete copy folder, restore ff28ba66 build 53034060859 + Lua d32853a3 + recorded settings.
 1. Download single `openmw-ie-<run_id>-<attempt>` artifact, unzip once.
    CI-ID.txt must show openmw_rev f5641620fc052991563a42dc4b79923d0ebf1097
-   and patch_sha256 1fd69409b80dd0825a7354b0d9cfa1a3d045c08174b9a18d9724d19c22074c2b.
+   and patch_sha256 436f9fa6665dfe559879fae6b4444844e4879771d2112deddc98d8b88188123a.
    Mismatch = stop, report exact, do not install.
 2. Duplicate Jack's OpenMW folder as `OpenMW-IE-test-<run_id>`.
    Copy flat artifact openmw.exe/*.dll/osgPlugins-* in, replace all;

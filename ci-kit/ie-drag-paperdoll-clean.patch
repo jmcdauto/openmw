@@ -4654,7 +4654,7 @@ index 0000000..a40fbdb
 +
 +#endif
 diff --git a/apps/openmw/mwlua/uibindings.cpp b/apps/openmw/mwlua/uibindings.cpp
-index ca23f4c..db92bea 100644
+index ca23f4c..5c05014 100644
 --- a/apps/openmw/mwlua/uibindings.cpp
 +++ b/apps/openmw/mwlua/uibindings.cpp
 @@ -1,5 +1,9 @@
@@ -5258,7 +5258,7 @@ index ca23f4c..db92bea 100644
          api["setCursorVisible"] = [luaManager = context.mLuaManager](bool visible) {
              luaManager->addAction(
                  [visible] { MWBase::Environment::get().getWindowManager()->setCursorVisible(visible); });
-@@ -473,6 +1047,3309 @@ namespace MWLua
+@@ -473,6 +1047,3358 @@ namespace MWLua
          // TODO
          // api["_showMouseCursor"] = [](bool) {};
  
@@ -7592,7 +7592,11 @@ index ca23f4c..db92bea 100644
 +                        return conclusiveResult(thisState, false, menu ? "menu-context" : "invalid-args");
 +                    ConclusiveState::Identity* identity = identityOf(object->ptr(), true);
 +                    if (identity == nullptr)
-+                        return conclusiveResult(thisState, false, "quota-exceeded");
++                        sol::table res = conclusiveResult(thisState, false, "quota-exceeded");
++                        res["retryable"] = true;
++                        res["sideEffectFree"] = true;
++                        res["terminal"] = false;
++                        return res;
 +                    sol::table res = conclusiveResult(thisState, true, "");
 +                    res["identityId"] = static_cast<double>(identity->mId);
 +                    res["parentIdentityId"] = static_cast<double>(identity->mParentId);
@@ -8036,6 +8040,8 @@ index ca23f4c..db92bea 100644
 +                res["rolledBackCount"] = static_cast<double>(quote.mRolledBackCount);
 +                res["discrepancy"] = static_cast<double>(quote.mDiscrepancy);
 +                res["state"] = IEConclusive::quoteStateName(quote.mState);
++                res["terminal"] = true;
++                res["quoteId"] = static_cast<double>(quote.mId);
 +                res["duplicate"] = true;
 +                res["replay"] = true;
 +                return res;
@@ -8099,7 +8105,11 @@ index ca23f4c..db92bea 100644
 +                    if (live >= IEConclusive::sMaxLiveQuotes)
 +                        return conclusiveResult(thisState, false, "quota-exceeded");
 +                    if (tombstoneCapacityFull())
-+                        return conclusiveResult(thisState, false, "tombstone-quota-exceeded");
++                        sol::table res = conclusiveResult(thisState, false, "tombstone-quota-exceeded");
++                        res["retryable"] = true;
++                        res["sideEffectFree"] = true;
++                        res["terminal"] = false;
++                        return res;
 +                    MWGui::DragAndDrop* drag = windowManager->getDragAndDrop();
 +                    for (std::size_t i = 0; i < legs.size(); ++i)
 +                    {
@@ -8188,6 +8198,12 @@ index ca23f4c..db92bea 100644
 +                        conclusiveState().mLedger.record("veto", quote->mIdempotencyKey, quote->mTotalCount, 0, 0, 0);
 +                        sol::table res = conclusiveResult(thisState, false, "vetoed");
 +                        res["vetoedBy"] = static_cast<double>(vetoedBy);
++                        res["state"] = "vetoed";
++                        res["terminal"] = true;
++                        res["quoteId"] = static_cast<double>(quote->mId);
++                        res["movedCount"] = 0.0;
++                        res["rolledBackCount"] = 0.0;
++                        res["discrepancy"] = 0.0;
 +                        return res;
 +                    }
 +                    // Revalidate after callbacks before any move.
@@ -8201,7 +8217,14 @@ index ca23f4c..db92bea 100644
 +                            && quote->mState == IEConclusive::QuoteState::Reserved)
 +                            setTerminal(*quote, IEConclusive::QuoteState::Aborted, false,
 +                                "stale-after-veto", 0, 0, 0);
-+                        return conclusiveResult(thisState, false, "stale-after-veto");
++                        sol::table res = conclusiveResult(thisState, false, "stale-after-veto");
++                        res["state"] = "aborted";
++                        res["terminal"] = true;
++                        res["quoteId"] = static_cast<double>(quoteId);
++                        res["movedCount"] = 0.0;
++                        res["rolledBackCount"] = 0.0;
++                        res["discrepancy"] = 0.0;
++                        return res;
 +                    }
 +                    MWGui::DragAndDrop* drag = windowManager->getDragAndDrop();
 +                    for (std::size_t i = 0; i < quote->mLegs.size(); ++i)
@@ -8244,7 +8267,10 @@ index ca23f4c..db92bea 100644
 +                        sol::table res = conclusiveResult(thisState, true, "");
 +                        res["quoteId"] = static_cast<double>(quote->mId);
 +                        res["movedCount"] = static_cast<double>(moved);
++                        res["rolledBackCount"] = 0.0;
++                        res["discrepancy"] = 0.0;
 +                        res["state"] = "committed";
++                        res["terminal"] = true;
 +                        return res;
 +                    }
 +                    std::uint64_t rolledBack = 0;
@@ -8271,6 +8297,7 @@ index ca23f4c..db92bea 100644
 +                    res["rolledBackCount"] = static_cast<double>(rolledBack);
 +                    res["discrepancy"] = static_cast<double>(discrepancy);
 +                    res["state"] = IEConclusive::quoteStateName(quote->mState);
++                    res["terminal"] = true;
 +                    return res;
 +                }
 +                catch (...)
@@ -8298,9 +8325,21 @@ index ca23f4c..db92bea 100644
 +                    {
 +                        sol::table res = conclusiveResult(thisState, true, "");
 +                        res["state"] = "committed";
++                        res["terminal"] = true;
++                        res["quoteId"] = static_cast<double>(quote->mId);
++                        res["movedCount"] = static_cast<double>(quote->mMovedCount);
++                        res["rolledBackCount"] = static_cast<double>(quote->mRolledBackCount);
++                        res["discrepancy"] = static_cast<double>(quote->mDiscrepancy);
 +                        return res;
 +                    }
-+                    return conclusiveResult(thisState, false, "exception");
++                    if (quote != nullptr && IEConclusive::isTerminal(quote->mState))
++                        return terminalResult(thisState, *quote);
++                    sol::table res = conclusiveResult(thisState, false, "exception");
++                    res["terminal"] = false;
++                    res["retryable"] = true;
++                    res["sideEffectFree"] = movedSoFar == 0;
++                    res["movedCount"] = static_cast<double>(movedSoFar);
++                    return res;
 +                }
 +            };
 +            api["abortTransaction"] = [menu, conclusiveState, conclusiveResult, findQuote, terminalResult,
@@ -8325,6 +8364,10 @@ index ca23f4c..db92bea 100644
 +                    sol::table res = conclusiveResult(thisState, true, "");
 +                    res["quoteId"] = static_cast<double>(quote->mId);
 +                    res["state"] = "aborted";
++                    res["terminal"] = true;
++                    res["movedCount"] = 0.0;
++                    res["rolledBackCount"] = 0.0;
++                    res["discrepancy"] = 0.0;
 +                    return res;
 +                }
 +                catch (...)
@@ -8411,7 +8454,13 @@ index ca23f4c..db92bea 100644
 +                    if (live >= IEConclusive::sMaxLiveQuotes)
 +                        return conclusiveResult(thisState, false, "quota-exceeded");
 +                    if (tombstoneCapacityFull())
-+                        return conclusiveResult(thisState, false, "tombstone-quota-exceeded");
++                    {
++                        sol::table res = conclusiveResult(thisState, false, "tombstone-quota-exceeded");
++                        res["retryable"] = true;
++                        res["sideEffectFree"] = true;
++                        res["terminal"] = false;
++                        return res;
++                    }
 +                    MWGui::DragAndDrop* drag = windowManager->getDragAndDrop();
 +                    for (std::size_t i = 0; i < quote.mLegs.size(); ++i)
 +                    {

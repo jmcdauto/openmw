@@ -1,28 +1,19 @@
-# Install + proof rev170 (side-by-side, copied save only)
-Never overwrite Jack's install. Rollback = delete copy folder,
-restore Run14 + 24d983ea Lua tree + recorded settings.
+# Install + proof rev174 exhaustive API successor (side-by-side, copied save only)
+Never overwrite Jack's install. Rollback = delete copy folder, restore ff28ba66 build 53034060859 + Lua d32853a3 + recorded settings.
 1. Download single `openmw-ie-<run_id>-<attempt>` artifact, unzip once.
    CI-ID.txt must show openmw_rev f5641620fc052991563a42dc4b79923d0ebf1097
-   and patch_sha256 59c89b53386a623fced640b281a12497cd18ccd332c5516ac1da7d375af60940.
+   and patch_sha256 ada6532d1bd644fc25f2062c5ed0361a6f6f06ae84e443be747f7b582dd73e5c.
    Mismatch = stop, report exact, do not install.
 2. Duplicate Jack's OpenMW folder as `OpenMW-IE-test-<run_id>`.
    Copy flat artifact openmw.exe/*.dll/osgPlugins-* in, replace all;
    remove stale DLLs/osgPlugins not in hashes-all.txt first.
    Keep CI-ID.txt/hashes*.txt/openmw.pdb for diagnosis.
-3. Install Lua bundle/scripts/ from ie-barter-vanilla-left.zip
-   (8b53ef75) over the 24d983ea test tree in the copy only.
-4. Settings (record originals first): remove `inventory barter x = 2`
-   from settings.cfg [Windows] or restore recorded onscreen value,
-   else vanilla inventory stays offscreen in Barter. No [GUI] scaling
-   change needed for rev170 book fit; restore original if unwanted.
-5. Copied save, isolated --config/--user-data inside copy.
-   Acceptance ~18 clicks per REPORT.md 7c0e17bf: pickup regression;
-   container Alt vanilla->container exact + IE pane back, Ctrl=1
-   Shift=all; companion Alt exact/auto-equip; barter vanilla
-   inventory+doll left, IE Trade right, sell 1 + buy 1 + Offer
-   gold/items exact once, Alt sell registers never drops;
-   book/journal opens, Take+Close on-screen, Take +1 exact,
-   Alt world book instant +1 with pickup log recordId.
-STOP first count/gold/profit/bounty mismatch or missing log line;
-exact lines + journal recordId inline, no retry.
-Lua/C++/CI/Jack untested until this proof passes.
+3. Keep IE Lua d32853a3. Packages none activated; test 00+one only after engine rows.
+4. Copied save, isolated --config/--user-data inside copy.
+   Rows stop first FAIL: regression icons/held drop-only/sort press/book fit90 exact counts;
+   probes 10-15 caps/fns log; setVanillaItemFilter name search echo/itemCount then clear nameFilter='';
+   toggleFogOfWar twice back; getMapState markerCount; journal SURFACE id Journal;
+   openCountDialog choose exact callback once; startDrag allowEquipped player exact count + unequipped=true, cancel returns;
+   controller state/cycle; getUiModeState stack; world getWeatherState/getActorInfo.
+STOP first count/gold/profit/bounty mismatch +-1, duplication/vanishing, crash, stranded icon, wrong crime; exact row+log, no retry.
+Compile/Lua/Jack untested until this proof passes.

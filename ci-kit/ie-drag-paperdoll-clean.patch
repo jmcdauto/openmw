@@ -4418,10 +4418,10 @@ index 10b9400..44cd3a5 100644
  
 diff --git a/apps/openmw/mwlua/ieconclusive.hpp b/apps/openmw/mwlua/ieconclusive.hpp
 new file mode 100644
-index 0000000..5c43f3e
+index 0000000..a40fbdb
 --- /dev/null
 +++ b/apps/openmw/mwlua/ieconclusive.hpp
-@@ -0,0 +1,217 @@
+@@ -0,0 +1,231 @@
 +#ifndef OPENMW_MWLUA_IECONCLUSIVE_H
 +#define OPENMW_MWLUA_IECONCLUSIVE_H
 +
@@ -4451,6 +4451,14 @@ index 0000000..5c43f3e
 +    inline constexpr std::size_t sMaxTransactionLegs = 8;
 +    inline constexpr std::size_t sMaxItemsPerLeg = 256;
 +    inline constexpr std::size_t sMaxLiveQuotes = 64;
++    // Terminal tombstones: key+fingerprint+outcome retained so a
++    // same-key replay returns the original result and moves
++    // nothing. Bounded fail-closed: live+terminal quotes may not
++    // exceed this; new quotes then refuse
++    // 'tombstone-quota-exceeded' instead of pruning silently.
++    // Session-only in engine (no save hook in present subset);
++    // Lua module 21 journals outcomes in a CRC save chunk.
++    inline constexpr std::size_t sMaxTombstones = 512;
 +    inline constexpr std::size_t sMaxLedgerEntries = 512;
 +    inline constexpr std::size_t sMaxVetoHandlersPerEvent = 64;
 +    inline constexpr std::size_t sMaxIdentityEntries = 4096;
@@ -4505,7 +4513,7 @@ index 0000000..5c43f3e
 +    struct LedgerEntry
 +    {
 +        std::uint64_t mSequence = 0;
-+        std::string mKind; // quote|commit|abort|rollback|partial-rollback|veto
++        std::string mKind; // quote|commit|abort|rollback|partial-rollback|veto|exception
 +        std::string mIdempotencyKey;
 +        std::uint64_t mQuotedCount = 0;
 +        std::uint64_t mMovedCount = 0;
@@ -4558,6 +4566,12 @@ index 0000000..5c43f3e
 +        Vetoed,
 +        PartialRollback,
 +    };
++
++    inline bool isTerminal(QuoteState state)
++    {
++        return state == QuoteState::Committed || state == QuoteState::Aborted
++            || state == QuoteState::Vetoed || state == QuoteState::PartialRollback;
++    }
 +
 +    inline const char* quoteStateName(QuoteState state)
 +    {
@@ -4640,7 +4654,7 @@ index 0000000..5c43f3e
 +
 +#endif
 diff --git a/apps/openmw/mwlua/uibindings.cpp b/apps/openmw/mwlua/uibindings.cpp
-index ca23f4c..f495a95 100644
+index ca23f4c..db92bea 100644
 --- a/apps/openmw/mwlua/uibindings.cpp
 +++ b/apps/openmw/mwlua/uibindings.cpp
 @@ -1,5 +1,9 @@
@@ -5244,7 +5258,7 @@ index ca23f4c..f495a95 100644
          api["setCursorVisible"] = [luaManager = context.mLuaManager](bool visible) {
              luaManager->addAction(
                  [visible] { MWBase::Environment::get().getWindowManager()->setCursorVisible(visible); });
-@@ -473,6 +1047,3230 @@ namespace MWLua
+@@ -473,6 +1047,3309 @@ namespace MWLua
          // TODO
          // api["_showMouseCursor"] = [](bool) {};
  
@@ -7481,6 +7495,15 @@ index ca23f4c..f495a95 100644
 +                    std::uint64_t mTotalCount = 0;
 +                    IEConclusive::QuoteState mState = IEConclusive::QuoteState::Quoted;
 +                    bool mCommitted = false;
++                    // Terminal tombstone outcome: set exactly when
++                    // mState becomes terminal, in the same call
++                    // that moves (or refuses to move) counts, so
++                    // replay returns this original result.
++                    bool mOutcomeOk = false;
++                    std::string mOutcomeReason;
++                    std::uint64_t mMovedCount = 0;
++                    std::uint64_t mRolledBackCount = 0;
++                    std::int64_t mDiscrepancy = 0;
 +                };
 +                std::vector<Quote> mQuotes;
 +                std::uint64_t mNextQuote = 1;
@@ -7997,7 +8020,45 @@ index ca23f4c..f495a95 100644
 +                    fingerprint += part + "|";
 +                return true;
 +            };
-+            api["quoteTransaction"] = [windowManager, menu, conclusiveState, conclusiveResult, parseLegs](
++            // Terminal tombstone replay: same key (quote/requote)
++            // or same quoteId (execute/abort) after a terminal
++            // state returns the ORIGINAL outcome, duplicate=true,
++            // replay=true, and moves nothing. Altered payload
++            // under a tombstoned key refuses idempotency-conflict.
++            auto terminalResult = [conclusiveResult](sol::this_state thisState,
++                                      const ConclusiveState::Quote& quote) {
++                sol::table res = conclusiveResult(thisState, quote.mOutcomeOk, quote.mOutcomeReason);
++                res["quoteId"] = static_cast<double>(quote.mId);
++                res["epoch"] = static_cast<double>(quote.mEpoch);
++                res["revision"] = static_cast<double>(quote.mRevision);
++                res["totalCount"] = static_cast<double>(quote.mTotalCount);
++                res["movedCount"] = static_cast<double>(quote.mMovedCount);
++                res["rolledBackCount"] = static_cast<double>(quote.mRolledBackCount);
++                res["discrepancy"] = static_cast<double>(quote.mDiscrepancy);
++                res["state"] = IEConclusive::quoteStateName(quote.mState);
++                res["duplicate"] = true;
++                res["replay"] = true;
++                return res;
++            };
++            auto setTerminal = [](ConclusiveState::Quote& quote, IEConclusive::QuoteState state,
++                                   bool ok, std::string reason, std::uint64_t moved,
++                                   std::uint64_t rolledBack, std::int64_t discrepancy) {
++                quote.mState = state;
++                quote.mOutcomeOk = ok;
++                quote.mOutcomeReason = std::move(reason);
++                quote.mMovedCount = moved;
++                quote.mRolledBackCount = rolledBack;
++                quote.mDiscrepancy = discrepancy;
++                quote.mRevision++;
++            };
++            // Bounded retention, fail-closed: every live quote
++            // reserves its future tombstone slot, so executing a
++            // quoted transaction can never overflow retention.
++            auto tombstoneCapacityFull = [conclusiveState]() {
++                return conclusiveState().mQuotes.size() >= IEConclusive::sMaxTombstones;
++            };
++            api["quoteTransaction"] = [windowManager, menu, conclusiveState, conclusiveResult, parseLegs,
++                                          terminalResult, tombstoneCapacityFull](
 +                                          sol::this_state thisState, sol::table options) {
 +                try
 +                {
@@ -8014,12 +8075,13 @@ index ca23f4c..f495a95 100644
 +                        return conclusiveResult(thisState, false, "invalid-args");
 +                    const std::uint32_t crc = IEConclusive::crc32(fingerprint);
 +                    for (const auto& quote : conclusiveState().mQuotes)
-+                        if (quote.mIdempotencyKey == *key
-+                            && quote.mState == IEConclusive::QuoteState::Quoted)
++                        if (quote.mIdempotencyKey == *key)
 +                        {
 +                            if (quote.mPayloadFingerprint != fingerprint || quote.mPayloadCrc != crc
 +                                || quote.mTotalCount != total)
 +                                return conclusiveResult(thisState, false, "idempotency-conflict");
++                            if (IEConclusive::isTerminal(quote.mState))
++                                return terminalResult(thisState, quote);
 +                            sol::table res = conclusiveResult(thisState, true, "");
 +                            res["quoteId"] = static_cast<double>(quote.mId);
 +                            res["epoch"] = static_cast<double>(quote.mEpoch);
@@ -8036,6 +8098,8 @@ index ca23f4c..f495a95 100644
 +                            live++;
 +                    if (live >= IEConclusive::sMaxLiveQuotes)
 +                        return conclusiveResult(thisState, false, "quota-exceeded");
++                    if (tombstoneCapacityFull())
++                        return conclusiveResult(thisState, false, "tombstone-quota-exceeded");
 +                    MWGui::DragAndDrop* drag = windowManager->getDragAndDrop();
 +                    for (std::size_t i = 0; i < legs.size(); ++i)
 +                    {
@@ -8079,8 +8143,10 @@ index ca23f4c..f495a95 100644
 +                return nullptr;
 +            };
 +            api["executeTransaction"] = [windowManager, menu, conclusiveState, conclusiveResult, findQuote,
-+                                            dispatchVeto](sol::this_state thisState, sol::table options) {
++                                            dispatchVeto, terminalResult, setTerminal](
++                                            sol::this_state thisState, sol::table options) {
 +                std::uint64_t quoteId = 0;
++                std::uint64_t movedSoFar = 0;
 +                try
 +                {
 +                    auto id = options.get<sol::optional<double>>("quoteId");
@@ -8095,6 +8161,8 @@ index ca23f4c..f495a95 100644
 +                    ConclusiveState::Quote* quote = findQuote(quoteId);
 +                    if (quote == nullptr)
 +                        return conclusiveResult(thisState, false, "unknown-quote");
++                    if (IEConclusive::isTerminal(quote->mState))
++                        return terminalResult(thisState, *quote);
 +                    if (quote->mEpoch != conclusiveState().mEpoch)
 +                        return conclusiveResult(thisState, false, "stale-epoch");
 +                    if (quote->mState != IEConclusive::QuoteState::Quoted)
@@ -8116,8 +8184,7 @@ index ca23f4c..f495a95 100644
 +                    };
 +                    if (!dispatchVeto("ie.transaction.preCommit", payload, vetoedBy))
 +                    {
-+                        quote->mState = IEConclusive::QuoteState::Vetoed;
-+                        quote->mRevision++;
++                        setTerminal(*quote, IEConclusive::QuoteState::Vetoed, false, "vetoed", 0, 0, 0);
 +                        conclusiveState().mLedger.record("veto", quote->mIdempotencyKey, quote->mTotalCount, 0, 0, 0);
 +                        sol::table res = conclusiveResult(thisState, false, "vetoed");
 +                        res["vetoedBy"] = static_cast<double>(vetoedBy);
@@ -8132,10 +8199,8 @@ index ca23f4c..f495a95 100644
 +                    {
 +                        if (quote != nullptr
 +                            && quote->mState == IEConclusive::QuoteState::Reserved)
-+                        {
-+                            quote->mState = IEConclusive::QuoteState::Aborted;
-+                            quote->mRevision++;
-+                        }
++                            setTerminal(*quote, IEConclusive::QuoteState::Aborted, false,
++                                "stale-after-veto", 0, 0, 0);
 +                        return conclusiveResult(thisState, false, "stale-after-veto");
 +                    }
 +                    MWGui::DragAndDrop* drag = windowManager->getDragAndDrop();
@@ -8165,6 +8230,7 @@ index ca23f4c..f495a95 100644
 +                            break;
 +                        }
 +                        moved += leg.mCount;
++                        movedSoFar = moved;
 +                        completedLegs++;
 +                    }
 +                    if (failure.empty())
@@ -8172,8 +8238,7 @@ index ca23f4c..f495a95 100644
 +                        // Commit point passed: from here the result
 +                        // is committed, never reported failed.
 +                        quote->mCommitted = true;
-+                        quote->mState = IEConclusive::QuoteState::Committed;
-+                        quote->mRevision++;
++                        setTerminal(*quote, IEConclusive::QuoteState::Committed, true, "", moved, 0, 0);
 +                        conclusiveState().mLedger.record("commit", quote->mIdempotencyKey, quote->mTotalCount,
 +                            moved, 0, 0);
 +                        sol::table res = conclusiveResult(thisState, true, "");
@@ -8192,9 +8257,11 @@ index ca23f4c..f495a95 100644
 +                    }
 +                    const std::int64_t discrepancy
 +                        = static_cast<std::int64_t>(moved) - static_cast<std::int64_t>(rolledBack);
-+                    quote->mState = discrepancy == 0 ? IEConclusive::QuoteState::Aborted
-+                                                     : IEConclusive::QuoteState::PartialRollback;
-+                    quote->mRevision++;
++                    setTerminal(*quote,
++                        discrepancy == 0 ? IEConclusive::QuoteState::Aborted
++                                         : IEConclusive::QuoteState::PartialRollback,
++                        false, discrepancy == 0 ? failure : "partial-rollback", moved, rolledBack,
++                        discrepancy);
 +                    conclusiveState().mLedger.record(discrepancy == 0 ? "rollback" : "partial-rollback",
 +                        quote->mIdempotencyKey, quote->mTotalCount, moved, rolledBack, discrepancy);
 +                    sol::table res = conclusiveResult(thisState, false,
@@ -8212,14 +8279,20 @@ index ca23f4c..f495a95 100644
 +                    if (quote != nullptr && !quote->mCommitted
 +                        && quote->mState == IEConclusive::QuoteState::Reserved)
 +                    {
-+                        quote->mState = IEConclusive::QuoteState::Aborted;
-+                        quote->mRevision++;
++                        setTerminal(*quote, IEConclusive::QuoteState::Aborted, false, "exception", 0, 0, 0);
++                        conclusiveState().mLedger.record("exception", quote->mIdempotencyKey,
++                            quote->mTotalCount, 0, 0, 0);
 +                    }
 +                    else if (quote != nullptr && !quote->mCommitted
 +                        && quote->mState == IEConclusive::QuoteState::Executing)
 +                    {
-+                        quote->mState = IEConclusive::QuoteState::PartialRollback;
-+                        quote->mRevision++;
++                        // Moved-so-far is surfaced as discrepancy:
++                        // rollback was not proven for these counts.
++                        setTerminal(*quote, IEConclusive::QuoteState::PartialRollback, false,
++                            "exception", movedSoFar, 0, static_cast<std::int64_t>(movedSoFar));
++                        conclusiveState().mLedger.record("exception", quote->mIdempotencyKey,
++                            quote->mTotalCount, movedSoFar, 0,
++                            static_cast<std::int64_t>(movedSoFar));
 +                    }
 +                    if (quote != nullptr && quote->mCommitted)
 +                    {
@@ -8230,7 +8303,8 @@ index ca23f4c..f495a95 100644
 +                    return conclusiveResult(thisState, false, "exception");
 +                }
 +            };
-+            api["abortTransaction"] = [menu, conclusiveState, conclusiveResult, findQuote](
++            api["abortTransaction"] = [menu, conclusiveState, conclusiveResult, findQuote, terminalResult,
++                                          setTerminal](
 +                                          sol::this_state thisState, sol::table options) {
 +                try
 +                {
@@ -8242,12 +8316,16 @@ index ca23f4c..f495a95 100644
 +                    ConclusiveState::Quote* quote = findQuote(static_cast<std::uint64_t>(*id));
 +                    if (quote == nullptr)
 +                        return conclusiveResult(thisState, false, "unknown-quote");
++                    if (IEConclusive::isTerminal(quote->mState))
++                        return terminalResult(thisState, *quote);
 +                    if (quote->mState != IEConclusive::QuoteState::Quoted)
 +                        return conclusiveResult(thisState, false, "already-submitted");
-+                    quote->mState = IEConclusive::QuoteState::Aborted;
-+                    quote->mRevision++;
++                    setTerminal(*quote, IEConclusive::QuoteState::Aborted, false, "aborted", 0, 0, 0);
 +                    conclusiveState().mLedger.record("abort", quote->mIdempotencyKey, quote->mTotalCount, 0, 0, 0);
-+                    return conclusiveResult(thisState, true, "");
++                    sol::table res = conclusiveResult(thisState, true, "");
++                    res["quoteId"] = static_cast<double>(quote->mId);
++                    res["state"] = "aborted";
++                    return res;
 +                }
 +                catch (...)
 +                {
@@ -8257,7 +8335,8 @@ index ca23f4c..f495a95 100644
 +            // Undo/redo are new quotes with reversed legs, never
 +            // history rewriting: undo quotes the inverse of a
 +            // committed transaction; redo re-quotes the original.
-+            auto requote = [windowManager, conclusiveState, conclusiveResult, findQuote, identityOf](sol::this_state thisState,
++            auto requote = [windowManager, conclusiveState, conclusiveResult, findQuote, identityOf,
++                               terminalResult, tombstoneCapacityFull](sol::this_state thisState,
 +                               sol::table options, bool reverse) {
 +                try
 +                {
@@ -8312,12 +8391,12 @@ index ca23f4c..f495a95 100644
 +                    quote.mPayloadFingerprint += reverse ? "undo" : "redo";
 +                    quote.mPayloadCrc = IEConclusive::crc32(quote.mPayloadFingerprint);
 +                    for (const auto& existing : conclusiveState().mQuotes)
-+                        if (existing.mIdempotencyKey == *key
-+                            && (existing.mState == IEConclusive::QuoteState::Quoted
-+                                || existing.mState == IEConclusive::QuoteState::Reserved))
++                        if (existing.mIdempotencyKey == *key)
 +                        {
 +                            if (existing.mPayloadFingerprint != quote.mPayloadFingerprint)
 +                                return conclusiveResult(thisState, false, "idempotency-conflict");
++                            if (IEConclusive::isTerminal(existing.mState))
++                                return terminalResult(thisState, existing);
 +                            sol::table res = conclusiveResult(thisState, true, "");
 +                            res["quoteId"] = static_cast<double>(existing.mId);
 +                            res["state"] = IEConclusive::quoteStateName(existing.mState);
@@ -8331,6 +8410,8 @@ index ca23f4c..f495a95 100644
 +                            live++;
 +                    if (live >= IEConclusive::sMaxLiveQuotes)
 +                        return conclusiveResult(thisState, false, "quota-exceeded");
++                    if (tombstoneCapacityFull())
++                        return conclusiveResult(thisState, false, "tombstone-quota-exceeded");
 +                    MWGui::DragAndDrop* drag = windowManager->getDragAndDrop();
 +                    for (std::size_t i = 0; i < quote.mLegs.size(); ++i)
 +                    {
@@ -8386,6 +8467,12 @@ index ca23f4c..f495a95 100644
 +                res["totalMoved"] = static_cast<double>(conclusiveState().mLedger.mTotalMoved);
 +                res["totalRolledBack"] = static_cast<double>(conclusiveState().mLedger.mTotalRolledBack);
 +                res["totalDiscrepancy"] = static_cast<double>(conclusiveState().mLedger.mTotalDiscrepancy);
++                std::size_t tombstones = 0;
++                for (const auto& quote : conclusiveState().mQuotes)
++                    if (IEConclusive::isTerminal(quote.mState))
++                        tombstones++;
++                res["tombstones"] = static_cast<double>(tombstones);
++                res["tombstoneCapacity"] = static_cast<double>(IEConclusive::sMaxTombstones);
 +                res["minted"] = 0;
 +                res["burned"] = 0;
 +                sol::table entries(thisState, sol::create);
@@ -8448,6 +8535,12 @@ index ca23f4c..f495a95 100644
 +                        || quote.mState == IEConclusive::QuoteState::Reserved)
 +                        liveQuotes++;
 +                res["liveQuotes"] = static_cast<double>(liveQuotes);
++                std::size_t tombstones = 0;
++                for (const auto& quote : conclusiveState().mQuotes)
++                    if (IEConclusive::isTerminal(quote.mState))
++                        tombstones++;
++                res["tombstones"] = static_cast<double>(tombstones);
++                res["tombstoneCapacity"] = static_cast<double>(IEConclusive::sMaxTombstones);
 +                res["identities"] = static_cast<double>(conclusiveState().mIdentities.size());
 +                res["vetoHandlers"] = static_cast<double>(conclusiveState().mVetoHandlers.size());
 +                return res;
@@ -8802,7 +8895,7 @@ index 54a6d39..0e68135 100644
          {
              mTextures.clear();
 diff --git a/files/lua_api/openmw/ui.lua b/files/lua_api/openmw/ui.lua
-index b603817..ff67fcf 100644
+index b603817..ad78811 100644
 --- a/files/lua_api/openmw/ui.lua
 +++ b/files/lua_api/openmw/ui.lua
 @@ -26,10 +26,21 @@
@@ -8925,7 +9018,7 @@ index b603817..ff67fcf 100644
  ---
  -- Register a hardware cursor backed by a texture in the virtual filesystem. Use the result as a widget's `props.cursor`, or pass it to @{#(ui).setCursor} to override all widget cursors.
  -- Registering the same name again replaces the cursor in the current Lua context (MENU or PLAYER), including for existing widgets and overrides.
-@@ -430,3 +531,455 @@
+@@ -430,3 +531,465 @@
  -- @field #number rotation Optional clockwise rotation in radians (0 by default). The hotspot is specified in the final rotated cursor canvas - rotation does not enlarge that canvas.
  
  return nil
@@ -9344,7 +9437,15 @@ index b603817..ff67fcf 100644
 +--   key + canonical full payload (sorted source/target/item
 +--   identities and counts, gold included) returns
 +--   duplicate=true; same key, any different payload refuses
-+--   'idempotency-conflict'.
++--   'idempotency-conflict'. Terminal tombstone: after
++--   committed/aborted/vetoed/partial-rollback the same key +
++--   payload replays the ORIGINAL outcome (duplicate=true,
++--   replay=true, state/movedCount/rolledBackCount/discrepancy)
++--   and moves nothing; altered payload still conflicts.
++--   Retention bounded fail-closed (512 live+terminal, then
++--   'tombstone-quota-exceeded', never pruned silently).
++--   Engine tombstones are session-only (no save hook in the
++--   present subset); module 21 journals outcomes durably.
 +-- @return #table {ok, reason, quoteId, epoch, revision,
 +--   totalCount, state, duplicate, failedLeg?}
 +-- @function [parent=#ui] executeTransaction
@@ -9354,7 +9455,8 @@ index b603817..ff67fcf 100644
 +--   undo/redo/invalidate/dispatch from a handler refuses
 +--   'reentrant-dispatch'. Revalidates and re-preflights all
 +--   legs after callbacks, commits leg by leg via engine
-+--   transfer. Double-submit
++--   transfer. Double-submit of a terminal quote replays the
++--   original outcome and moves nothing; reserved/executing
 +--   refuses 'already-submitted'; stale epoch refuses
 +--   'stale-epoch'. NOT true multi-leg atomic: mid-commit failure
 +--   rolls back best-effort, 'partial-rollback' + discrepancy if
@@ -9369,7 +9471,8 @@ index b603817..ff67fcf 100644
 +-- @param #table options {quoteId, idempotencyKey}
 +-- @function [parent=#ui] getTransactionLedger
 +-- @return #table {ok, reason, totalQuoted, totalMoved,
-+--   totalRolledBack, totalDiscrepancy, minted=0, burned=0,
++--   totalRolledBack, totalDiscrepancy, tombstones,
++--   tombstoneCapacity, minted=0, burned=0,
 +--   entries} Redacted: counts/keys only, no item names.
 +-- @function [parent=#ui] invalidateQueuedRequests
 +--   Call from onLoad/hot reload: fences queued requests and

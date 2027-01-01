@@ -4654,7 +4654,7 @@ index 0000000..a40fbdb
 +
 +#endif
 diff --git a/apps/openmw/mwlua/uibindings.cpp b/apps/openmw/mwlua/uibindings.cpp
-index ca23f4c..5c05014 100644
+index ca23f4c..30500d2 100644
 --- a/apps/openmw/mwlua/uibindings.cpp
 +++ b/apps/openmw/mwlua/uibindings.cpp
 @@ -1,5 +1,9 @@
@@ -5258,7 +5258,7 @@ index ca23f4c..5c05014 100644
          api["setCursorVisible"] = [luaManager = context.mLuaManager](bool visible) {
              luaManager->addAction(
                  [visible] { MWBase::Environment::get().getWindowManager()->setCursorVisible(visible); });
-@@ -473,6 +1047,3358 @@ namespace MWLua
+@@ -473,6 +1047,3362 @@ namespace MWLua
          // TODO
          // api["_showMouseCursor"] = [](bool) {};
  
@@ -7592,11 +7592,13 @@ index ca23f4c..5c05014 100644
 +                        return conclusiveResult(thisState, false, menu ? "menu-context" : "invalid-args");
 +                    ConclusiveState::Identity* identity = identityOf(object->ptr(), true);
 +                    if (identity == nullptr)
++                    {
 +                        sol::table res = conclusiveResult(thisState, false, "quota-exceeded");
 +                        res["retryable"] = true;
 +                        res["sideEffectFree"] = true;
 +                        res["terminal"] = false;
 +                        return res;
++                    }
 +                    sol::table res = conclusiveResult(thisState, true, "");
 +                    res["identityId"] = static_cast<double>(identity->mId);
 +                    res["parentIdentityId"] = static_cast<double>(identity->mParentId);
@@ -8105,11 +8107,13 @@ index ca23f4c..5c05014 100644
 +                    if (live >= IEConclusive::sMaxLiveQuotes)
 +                        return conclusiveResult(thisState, false, "quota-exceeded");
 +                    if (tombstoneCapacityFull())
++                    {
 +                        sol::table res = conclusiveResult(thisState, false, "tombstone-quota-exceeded");
 +                        res["retryable"] = true;
 +                        res["sideEffectFree"] = true;
 +                        res["terminal"] = false;
 +                        return res;
++                    }
 +                    MWGui::DragAndDrop* drag = windowManager->getDragAndDrop();
 +                    for (std::size_t i = 0; i < legs.size(); ++i)
 +                    {

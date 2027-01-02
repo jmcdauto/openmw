@@ -9,6 +9,9 @@ the canonical paperdoll patch (path + SHA256), the bridge, the pinned
 SHA256 for `master` and `ie-drag-ci`. There is exactly **one** patch surface
 in the kit: `ci-kit/ie-drag-paperdoll-clean.patch`. Any other `*.patch`
 anywhere in the repo is a FAIL.
+The checker hashes the patch and bridge after CRLF-to-LF normalization, so
+Windows checkout line endings do not alter their manifest hashes; content
+changes still fail the hash checks.
 
 **Pinned source line: master rev174.** This proof-branch patch preserves the
 rev174 conclusive layer and API, then overlays only PR #3 defects 1–2. Its

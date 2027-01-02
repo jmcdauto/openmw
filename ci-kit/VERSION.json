@@ -1,19 +1,14 @@
 {
-  "schema": "openmw-ie-stage0/1",
+  "schema": "openmw-ie-stage0/2",
   "stage": "stage0",
-  "description": "Single canonical version manifest for the IE drag-paperdoll kit. Source of truth for every pin. The fail-closed checker (ci-kit/check-stage0.py) enforces that all local files and workflow/README pins agree with this manifest, and (full mode) that the master and ie-drag-ci lines carry the same canonical patch.",
+  "description": "Single canonical version manifest for the IE drag-paperdoll kit. Source of truth for every pin. The fail-closed checker (ci-kit/check-stage0.py) enforces that all local files and workflow/README pins agree with this manifest, that there is exactly ONE patch surface (the canonical paperdoll patch), and (full mode) that the master and ie-drag-ci lines carry the same canonical patch.",
   "openmwRev": "f5641620fc052991563a42dc4b79923d0ebf1097",
   "canonicalLine": "master",
   "canonicalRevLabel": "rev174",
   "canonicalPatch": {
     "path": "ci-kit/ie-drag-paperdoll-clean.patch",
     "sha256": "3f8500199c53e8bd68318e413cc54ae7a73dcb382422120bf357a91c47596622",
-    "note": "Combined pristine->rev174 conclusive-fix4 paperdoll surface (master line). Applied by openmw-ie.yml. This is the ONE canonical paperdoll patch; any competing paperdoll patch file in ci-kit is a FAIL."
-  },
-  "apiPatch": {
-    "path": "ci-kit/ie-drag-api-f5641620fc.patch",
-    "sha256": "e0c2dd07ebdf1db835d0d418376e6c800b2d1fc0fe54ab97671228ac19469f4f",
-    "note": "Separate API-only surface applied by ie-drag-windows.yml. Distinct surface from the canonical paperdoll patch; not a parity competitor."
+    "note": "Combined pristine->rev174 conclusive-fix4 paperdoll surface (master line). Applied by openmw-ie.yml. This is the ONE and ONLY patch surface in the kit; any other *.patch anywhere in the repo is a FAIL."
   },
   "bridge": {
     "path": "ci-kit/drag-bridge.lua",
@@ -25,11 +20,6 @@
       "openmwRev": "f5641620fc052991563a42dc4b79923d0ebf1097",
       "patchSha256": "3f8500199c53e8bd68318e413cc54ae7a73dcb382422120bf357a91c47596622",
       "bridgeSha256": "9525e51779eb74b2fd03bcdc920f4b890a1db2ca70d4cd444bbd57c28f073839"
-    },
-    "ie-drag-windows.yml": {
-      "path": ".github/workflows/ie-drag-windows.yml",
-      "openmwRev": "f5641620fc052991563a42dc4b79923d0ebf1097",
-      "patchSha256": "e0c2dd07ebdf1db835d0d418376e6c800b2d1fc0fe54ab97671228ac19469f4f"
     }
   },
   "branches": {
@@ -48,6 +38,26 @@
   },
   "parity": {
     "singlePatchParity": false,
-    "note": "master (rev174) carries the canonical paperdoll patch 3f850019... (matches); ie-drag-ci (rev173) carries 104c9ccf... (does NOT match). The two lines DIVERGE. Recorded honestly; neither line is overwritten in this packet. Full-mode checker is expected to FAIL on ie-drag-ci divergence until ie-drag-ci adopts the canonical patch."
-  }
+    "note": "master (rev174) carries the canonical paperdoll patch 3f850019... (matches); ie-drag-ci (rev173) carries 104c9ccf... (does NOT match). The two lines DIVERGE. Recorded honestly; neither line is overwritten. Full-mode checker is expected to FAIL on ie-drag-ci divergence until ie-drag-ci adopts the canonical patch."
+  },
+  "deferrals": [
+    {
+      "item": "ie-drag-ci rev173 parity adoption",
+      "currentState": "ie-drag-ci rev173 carries paperdoll patch 104c9ccf07d7a259eb6f67e9a7582b34ca9d3eba8e6285143555d0aa4e22f9f5; canonical is master rev174 3f8500199c53e8bd68318e413cc54ae7a73dcb382422120bf357a91c47596622; parity=false",
+      "unblocksWhen": "ie-drag-ci adopts the canonical patch (byte-identical to 3f850019...)",
+      "ownerNextStep": "next packet / Pliebus"
+    },
+    {
+      "item": "full-mode parity check in CI",
+      "currentState": "stage0-check workflow gates only on --local-only; full-mode parity is not run in CI",
+      "unblocksWhen": "parity becomes true (ie-drag-ci adopts canonical patch)",
+      "ownerNextStep": "Pliebus / next packet"
+    },
+    {
+      "item": "required status check",
+      "currentState": "stage0-check 'check' job is advisory only until set as a required status check in master branch protection",
+      "unblocksWhen": "branch protection for master sets the 'check' job (stage0-check workflow) as a required status check",
+      "ownerNextStep": "repository admin / Pliebus (cannot be done from within the PR)"
+    }
+  ]
 }

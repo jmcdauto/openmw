@@ -8,10 +8,12 @@ Enforces that the IE drag-paperdoll kit has ONE canonical version manifest
     (64-hex sha256, 40-hex rev).
   * Every declared file exists and its actual SHA256 equals VERSION.json.
   * Workflow pins (OPENMW_REV / PATCH_SHA256 / BRIDGE_SHA256) in
-    .github/workflows/openmw-ie.yml and ie-drag-windows.yml equal VERSION.json.
+    .github/workflows/openmw-ie.yml equal VERSION.json.
   * README hash references equal VERSION.json (a stale hash is a FAIL).
-  * Single-patch parity: the canonical paperdoll patch is the ONLY paperdoll
-    patch in ci-kit (no duplicate/competing paperdoll patch file).
+  * Single-patch parity: the canonical paperdoll patch is the ONLY *.patch
+    anywhere in the repo (root, ci-kit, or elsewhere; .git excluded). No
+    allowlist for a second patch. VERSION.json must not declare any patch
+    field beyond the single canonicalPatch.
   * Full mode: when git refs for master and ie-drag-ci are available, the
     patch blob hash on each line equals the canonical hash; otherwise FAIL
     with both hashes printed. (Expected to FAIL on ie-drag-ci divergence until
@@ -99,11 +101,19 @@ def main():
         return finish()
 
     required_fields = ["schema", "stage", "openmwRev", "canonicalPatch",
-                       "apiPatch", "bridge", "workflowPins", "branches",
-                       "parity"]
+                       "bridge", "workflowPins", "branches", "parity",
+                       "deferrals"]
     for f in required_fields:
         record(f"version-field-{f}", f"VERSION.json has field '{f}'",
                f in v, "missing" if f not in v else "")
+
+    # FAIL if VERSION.json declares a second patch field or any other patch
+    # declaration beyond the single canonicalPatch.
+    patch_decl_keys = [k for k in v.keys()
+                       if k != "canonicalPatch" and "patch" in k.lower()]
+    record("version-no-second-patch",
+           "VERSION.json declares no second patch field",
+           not patch_decl_keys, f"found={patch_decl_keys}")
 
     if not isinstance(v.get("openmwRev"), str) or not HEX40.match(v.get("openmwRev", "")):
         record("version-openmwrev", "openmwRev is 40-hex", False,
@@ -111,7 +121,7 @@ def main():
     else:
         record("version-openmwrev", "openmwRev is 40-hex", True)
 
-    for key in ("canonicalPatch", "apiPatch", "bridge"):
+    for key in ("canonicalPatch", "bridge"):
         node = v.get(key)
         if not isinstance(node, dict) or "path" not in node or "sha256" not in node:
             record(f"version-{key}", f"{key} has path+sha256", False,
@@ -124,7 +134,7 @@ def main():
             record(f"version-{key}", f"{key} sha256 is 64-hex", True)
 
     # ---- 2. each declared file exists + actual SHA256 == VERSION.json ----
-    for key in ("canonicalPatch", "apiPatch", "bridge"):
+    for key in ("canonicalPatch", "bridge"):
         node = v.get(key)
         if not isinstance(node, dict):
             continue
@@ -152,8 +162,8 @@ def main():
                               ("PATCH_SHA256", "patchSha256"),
                               ("BRIDGE_SHA256", "bridgeSha256")):
             if field not in wfnode:
-                # workflow may legitimately not pin this key (e.g. no BRIDGE
-                # in ie-drag-windows.yml); only verify when VERSION declares it
+                # workflow may legitimately not pin this key; only verify when
+                # VERSION declares it
                 continue
             want = wfnode[field]
             got = extract_pin(text, pinkey)
@@ -170,7 +180,6 @@ def main():
         rtext = readme.read_text(encoding="utf-8", errors="replace")
         known_good = {
             v["canonicalPatch"]["sha256"],
-            v["apiPatch"]["sha256"],
             v["bridge"]["sha256"],
         }
         hexes = set(re.findall(r"[0-9a-f]{64}", rtext))
@@ -182,39 +191,11 @@ def main():
                canon in hexes,
                "" if canon in hexes else "canonical hash not found in README")
 
-    # ---- 5. single-patch parity: canonical is the ONLY paperdoll patch ----
-    patch_files = sorted(KIT.glob("*.patch")) if KIT.is_dir() else []
-    canon_rel = v.get("canonicalPatch", {}).get("path", "")
-    canon_name = Path(canon_rel).name
-    canon_sha = v.get("canonicalPatch", {}).get("sha256", "")
-    if not patch_files:
-        record("parity-local-files", "ci-kit/*.patch present", False,
-               "no patch files found")
-    else:
-        record("parity-local-files", "ci-kit/*.patch present", True)
-        # canonical must exist among the patch files
-        canon_present = any(p.name == canon_name for p in patch_files)
-        record("parity-canon-present",
-               f"canonical patch {canon_name} present in ci-kit",
-               canon_present, "not found" if not canon_present else "")
-        # no competing paperdoll patch (different file, same surface)
-        competitors = [p.name for p in patch_files
-                       if p.name != canon_name and "paperdoll" in p.name.lower()]
-        record("parity-no-competing",
-               "no competing paperdoll patch file in ci-kit",
-               not competitors, f"competitors={competitors}")
-        # no byte-duplicate competitor (same sha, different file)
-        dups = [p.name for p in patch_files
-                if p.name != canon_name and sha256_file(p) == canon_sha]
-        record("parity-no-dup-bytes",
-               "no byte-duplicate competitor of canonical patch",
-               not dups, f"duplicates={dups}")
-
-    # ---- 5b. repo-wide duplicate / undeclared-patch fail-closed rules ----
-    # Scan the ENTIRE repo (ci-kit + root, excluding .git) so a competing
-    # patch or a root-level copy of a declared artefact cannot hide outside
-    # ci-kit. These rules cannot regress: any duplicate/undeclared patch is a
-    # FAIL, never left unchecked.
+    # ---- 5. single-patch parity: canonical is the ONLY *.patch in the repo ----
+    # Scan the ENTIRE repo (ci-kit + root + elsewhere, .git excluded). There
+    # must be exactly ONE *.patch file and it must be the canonical patch.
+    # No allowlist for a second patch. Any competing/duplicate/undeclared
+    # patch anywhere is a FAIL, never left unchecked.
     def _repo_files(suffix=None):
         out = []
         for p in ROOT.rglob("*"):
@@ -228,19 +209,34 @@ def main():
             out.append(p)
         return out
 
-    # (i) more than one paperdoll patch anywhere in the repo -> FAIL
     all_patches = _repo_files(".patch")
-    paperdoll_patches = [p for p in all_patches
-                         if "paperdoll" in p.name.lower()]
-    record("parity-single-paperdoll",
-           "exactly one paperdoll patch in the whole repo",
-           len(paperdoll_patches) == 1,
-           f"found={[str(p.relative_to(ROOT)) for p in paperdoll_patches]}")
+    canon_rel = v.get("canonicalPatch", {}).get("path", "")
+    canon_name = Path(canon_rel).name
+    canon_sha = v.get("canonicalPatch", {}).get("sha256", "")
 
-    # (ii) any root-level file duplicates a declared ci-kit artefact
-    #      (same basename or same SHA256 as canonicalPatch/apiPatch/bridge)
+    record("parity-patch-count",
+           "exactly one *.patch in the whole repo",
+           len(all_patches) == 1,
+           f"found={[str(p.relative_to(ROOT)) for p in all_patches]}")
+
+    # the single patch must be the canonical one (by path and by sha)
+    if len(all_patches) == 1:
+        the_patch = all_patches[0]
+        record("parity-canon-is-only-patch",
+               "the sole *.patch is the canonical patch",
+               str(the_patch.relative_to(ROOT)) == canon_rel
+               and sha256_file(the_patch) == canon_sha,
+               f"path={the_patch.relative_to(ROOT)} canon={canon_rel} "
+               f"sha={sha256_file(the_patch)} canon_sha={canon_sha}")
+    else:
+        record("parity-canon-is-only-patch",
+               "the sole *.patch is the canonical patch",
+               False, "not exactly one patch; canonical presence not verified")
+
+    # any root-level file duplicates a declared ci-kit artefact
+    # (same basename or same SHA256 as canonicalPatch/bridge)
     declared = {}
-    for key in ("canonicalPatch", "apiPatch", "bridge"):
+    for key in ("canonicalPatch", "bridge"):
         node = v.get(key, {})
         if isinstance(node, dict) and node.get("path"):
             declared[key] = (Path(node["path"]).name, node.get("sha256", ""))
@@ -257,10 +253,10 @@ def main():
            "no root-level file duplicates a declared ci-kit artefact",
            not root_dupes, f"duplicates={root_dupes}")
 
-    # (iii) any *.patch file not declared in VERSION.json -> FAIL
+    # any *.patch not declared in VERSION.json -> FAIL (covers a second patch
+    # even if it were somehow allowed by the count rule above)
     declared_patch_names = {Path(node["path"]).name
-                            for node in (v.get("canonicalPatch", {}),
-                                         v.get("apiPatch", {}))
+                            for node in (v.get("canonicalPatch", {}),)
                             if isinstance(node, dict) and node.get("path")}
     undeclared = [str(p.relative_to(ROOT)) for p in all_patches
                   if p.name not in declared_patch_names]

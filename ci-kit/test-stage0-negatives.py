@@ -100,6 +100,41 @@ def main():
                "root copy of canonical patch -> FAIL non-zero",
                code != 0, f"exit={code}")
 
+        # --- Case 3b: plant a second *.patch in ci-kit (competing patch) ---
+        t3b = Path(td) / "c3b"
+        copy_kit(t3b)
+        (t3b / "ci-kit" / "ie-drag-api-f5641620fc.patch").write_text(
+            "diff --git a/fake b/fake\n")
+        code, out = run_checker(t3b, local_only=True)
+        record("neg-second-patch-ci-kit",
+               "second *.patch in ci-kit -> FAIL non-zero",
+               code != 0, f"exit={code}")
+
+        # --- Case 3c: plant a root-level competing patch (different content) ---
+        t3c = Path(td) / "c3c"
+        copy_kit(t3c)
+        (t3c / "competing.patch").write_text(
+            "diff --git a/other b/other\n")
+        code, out = run_checker(t3c, local_only=True)
+        record("neg-root-competing-patch",
+               "root-level competing patch -> FAIL non-zero",
+               code != 0, f"exit={code}")
+
+        # --- Case 3d: reintroduce a second patch field (apiPatch) in VERSION.json ---
+        t3d = Path(td) / "c3d"
+        copy_kit(t3d)
+        vp3d = t3d / "ci-kit" / "VERSION.json"
+        v3d = json.loads(vp3d.read_text())
+        v3d["apiPatch"] = {
+            "path": "ci-kit/ie-drag-api-f5641620fc.patch",
+            "sha256": "e0c2dd07ebdf1db835d0d418376e6c800b2d1fc0fe54ab97671228ac19469f4f",
+        }
+        vp3d.write_text(json.dumps(v3d))
+        code, out = run_checker(t3d, local_only=True)
+        record("neg-second-patch-field",
+               "apiPatch field in VERSION.json -> FAIL non-zero",
+               code != 0, f"exit={code}")
+
         # --- Case 4: no SKIP in checker output, either mode ---
         t4 = Path(td) / "c4"
         copy_kit(t4)

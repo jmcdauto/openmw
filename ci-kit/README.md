@@ -1,5 +1,35 @@
 # CI31 kit conclusive-fix4 rev174 — HELD, compile-probe only
 Do NOT submit without Jack go. No activation/install from this kit.
+
+## Stage 0 — single canonical version manifest + fail-closed parity
+
+`ci-kit/VERSION.json` is the **single source of truth** for the kit version:
+the canonical paperdoll patch (path + SHA256), the separate API patch, the
+bridge, the pinned `OPENMW_REV`, and the workflow/README pins, plus the
+current per-line patch SHA256 for `master` and `ie-drag-ci`.
+
+**Canonical line: master rev174.** The canonical paperdoll patch is master's
+rev174 patch `3f850019…`; `ie-drag-ci` rev173 must adopt it to reach parity.
+
+Run the fail-closed checker (stdlib-only, no new dependencies):
+
+    python3 ci-kit/check-stage0.py                 # full mode (cross-branch parity)
+    python3 ci-kit/check-stage0.py --local-only    # skip only the git-ref parity check
+
+**Fail-closed** means every check is PASS or FAIL — never SKIP. Any missing
+file, malformed field, hash mismatch, stale README hash, competing patch, or
+unavailable git ref is a FAIL, and the script exits non-zero on any FAIL.
+`--local-only` simply does not run the cross-branch git-ref comparison (it
+prints that parity was not verified), so the PR branch itself can be green
+locally while full mode honestly reports current divergence.
+
+**Current parity status:** `singlePatchParity = false`. As of this commit,
+master (rev174) carries paperdoll patch `3f850019…` (matches the canonical
+manifest) while ie-drag-ci (rev173) carries `104c9ccf…` (does NOT match). The
+two lines **diverge**. This packet records that honestly and does NOT
+overwrite either line to force parity; full-mode checker is expected to FAIL
+on ie-drag-ci until it adopts the canonical patch.
+
 - `.github/workflows/openmw-ie.yml` workflow_dispatch only,
   OPENMW_REV f5641620fc052991563a42dc4b79923d0ebf1097,
   PATCH_SHA256 3f8500199c53e8bd68318e413cc54ae7a73dcb382422120bf357a91c47596622,

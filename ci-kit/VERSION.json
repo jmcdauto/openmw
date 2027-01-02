@@ -1,0 +1,53 @@
+{
+  "schema": "openmw-ie-stage0/1",
+  "stage": "stage0",
+  "description": "Single canonical version manifest for the IE drag-paperdoll kit. Source of truth for every pin. The fail-closed checker (ci-kit/check-stage0.py) enforces that all local files and workflow/README pins agree with this manifest, and (full mode) that the master and ie-drag-ci lines carry the same canonical patch.",
+  "openmwRev": "f5641620fc052991563a42dc4b79923d0ebf1097",
+  "canonicalLine": "master",
+  "canonicalRevLabel": "rev174",
+  "canonicalPatch": {
+    "path": "ci-kit/ie-drag-paperdoll-clean.patch",
+    "sha256": "3f8500199c53e8bd68318e413cc54ae7a73dcb382422120bf357a91c47596622",
+    "note": "Combined pristine->rev174 conclusive-fix4 paperdoll surface (master line). Applied by openmw-ie.yml. This is the ONE canonical paperdoll patch; any competing paperdoll patch file in ci-kit is a FAIL."
+  },
+  "apiPatch": {
+    "path": "ci-kit/ie-drag-api-f5641620fc.patch",
+    "sha256": "e0c2dd07ebdf1db835d0d418376e6c800b2d1fc0fe54ab97671228ac19469f4f",
+    "note": "Separate API-only surface applied by ie-drag-windows.yml. Distinct surface from the canonical paperdoll patch; not a parity competitor."
+  },
+  "bridge": {
+    "path": "ci-kit/drag-bridge.lua",
+    "sha256": "9525e51779eb74b2fd03bcdc920f4b890a1db2ca70d4cd444bbd57c28f073839"
+  },
+  "workflowPins": {
+    "openmw-ie.yml": {
+      "path": ".github/workflows/openmw-ie.yml",
+      "openmwRev": "f5641620fc052991563a42dc4b79923d0ebf1097",
+      "patchSha256": "3f8500199c53e8bd68318e413cc54ae7a73dcb382422120bf357a91c47596622",
+      "bridgeSha256": "9525e51779eb74b2fd03bcdc920f4b890a1db2ca70d4cd444bbd57c28f073839"
+    },
+    "ie-drag-windows.yml": {
+      "path": ".github/workflows/ie-drag-windows.yml",
+      "openmwRev": "f5641620fc052991563a42dc4b79923d0ebf1097",
+      "patchSha256": "e0c2dd07ebdf1db835d0d418376e6c800b2d1fc0fe54ab97671228ac19469f4f"
+    }
+  },
+  "branches": {
+    "master": {
+      "tip": "069a175909c67a07e6a076d29d0f185fcdc59686",
+      "revLabel": "rev174",
+      "patchSha256": "3f8500199c53e8bd68318e413cc54ae7a73dcb382422120bf357a91c47596622",
+      "matchesCanonical": true
+    },
+    "ie-drag-ci": {
+      "tip": "1a4c0d7778cc7b336584b9fbab96152fc546f2fc",
+      "revLabel": "rev173",
+      "patchSha256": "104c9ccf07d7a259eb6f67e9a7582b34ca9d3eba8e6285143555d0aa4e22f9f5",
+      "matchesCanonical": false
+    }
+  },
+  "parity": {
+    "singlePatchParity": false,
+    "note": "master (rev174) carries the canonical paperdoll patch 3f850019... (matches); ie-drag-ci (rev173) carries 104c9ccf... (does NOT match). The two lines DIVERGE. Recorded honestly; neither line is overwritten in this packet. Full-mode checker is expected to FAIL on ie-drag-ci divergence until ie-drag-ci adopts the canonical patch."
+  }
+}

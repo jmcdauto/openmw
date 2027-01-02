@@ -1,11 +1,11 @@
 # CI kit exhaustive API successor rev173 (exact, fork root layout)
 - `.github/workflows/openmw-ie.yml` workflow_dispatch only,
   OPENMW_REV f5641620fc052991563a42dc4b79923d0ebf1097,
-  PATCH_SHA256 1b877299868087ee2267b33d6358b55b8a3f0452641e1eb46d8934bc23a3c121,
+  PATCH_SHA256 37c182b9179e06727640e45c8b47ae994d51ed2baa6aafed9b4bed934e4b8314,
   BRIDGE_SHA256 9525e51779eb74b2fd03bcdc920f4b890a1db2ca70d4cd444bbd57c28f073839.
   Only change vs ff28ba66 workflow: PATCH_SHA256 line.
 - `ci-kit/ie-drag-paperdoll-clean.patch` = combined pristine->rev173
-  patch (26 files, 1b877299868087ee2267b33d6358b55b8a3f0452641e1eb46d8934bc23a3c121). Filename kept: workflow picks patch by this basename+pin.
+  patch (26 files, 37c182b9179e06727640e45c8b47ae994d51ed2baa6aafed9b4bed934e4b8314). Filename kept: workflow picks patch by this basename+pin.
   Byte-equal to engine/engine-patch/ie-exhaustive-api-successor.patch.
 - `ci-kit/drag-bridge.lua` unchanged 9525e517. `ci-kit/INSTALL-PROOF.md`
   rev173. Root `.gitattributes`: *.patch -text, ci-kit/*.patch -text.

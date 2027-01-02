@@ -3957,13 +3957,10 @@ diff --git a/apps/openmw/mwgui/tradewindow.cpp b/apps/openmw/mwgui/tradewindow.c
          if (mCurrentBalance != 0)
          {
              addOrRemoveGold(mCurrentBalance, player);
-@@ -478,9 +489,16 @@
+@@ -478,6 +489,15 @@
  
          MWBase::Environment::get().getWindowManager()->playSound(ESM::RefId::stringRefId("Item Gold Up"));
          MWBase::Environment::get().getWindowManager()->removeGuiMode(GM_Barter);
--    }
--
--    void TradeWindow::onAccept(MyGUI::EditBox* sender)
 +
 +        result.mOk = true;
 +        result.mGoldDelta = goldDelta;
@@ -3973,10 +3970,9 @@ diff --git a/apps/openmw/mwgui/tradewindow.cpp b/apps/openmw/mwgui/tradewindow.c
 +    void TradeWindow::onOfferButtonClicked(MyGUI::Widget* /*sender*/)
 +    {
 +        (void)offerToMerchant();
-+    }
-     {
-         onOfferButtonClicked(sender);
+     }
  
+     void TradeWindow::onAccept(MyGUI::EditBox* sender)
 diff --git a/apps/openmw/mwgui/tradewindow.hpp b/apps/openmw/mwgui/tradewindow.hpp
 --- a/apps/openmw/mwgui/tradewindow.hpp
 +++ b/apps/openmw/mwgui/tradewindow.hpp

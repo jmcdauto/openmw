@@ -86,6 +86,31 @@ check("D4-golddelta-callback", "callback table exposes goldDelta",
       lambda t: 'res["goldDelta"] = static_cast<double>(result.mGoldDelta);' in t)
 check("D4-golddelta-result", "getRequestResult exposes goldDelta",
       lambda t: 'res["goldDelta"] = static_cast<double>(it->second.mGoldDelta);' in t)
+# --- compile-guard: offer-function signature/brace sanity (C2447 class) ---
+# The defect-4 extraction turned the old onOfferButtonClicked body into
+# offerToMerchant() and added a wrapper. A botched extraction dropped the
+# onAccept() signature, leaving its body as a dangling '{' (C2447). These
+# checks catch that class of error locally.
+def _offer_region(t):
+    i = t.find("TradeWindow::LuaOfferResult TradeWindow::offerToMerchant()")
+    if i < 0:
+        return ""
+    j = t.find("void TradeWindow::onCancelButtonClicked", i)
+    return t[i:j] if j > 0 else t[i:i + 4000]
+
+check("D4-onaccept-sig", "onAccept(MyGUI::EditBox*) signature restored",
+      lambda t: "void TradeWindow::onAccept(MyGUI::EditBox* sender)" in t)
+check("D4-no-dangling-brace",
+      "no dangling '{' after onOfferButtonClicked wrapper (C2447 guard)",
+      lambda t: "(void)offerToMerchant();\n    }\n    {\n        onOfferButtonClicked(sender);"
+      not in t)
+check("D4-offer-braces-balanced",
+      "braces balanced in offerToMerchant..onAccept region",
+      lambda t: _offer_region(t).count("{") == _offer_region(t).count("}")
+      and _offer_region(t).count("{") > 0)
+check("D4-onoffer-wrapper", "onOfferButtonClicked wrapper calls offerToMerchant",
+      lambda t: "void TradeWindow::onOfferButtonClicked(MyGUI::Widget* /*sender*/)" in t
+      and "(void)offerToMerchant();" in t)
 
 # ---- Defect 5: borrow generation collision ----
 check("D5-namespaced", "borrow generation namespaced by session id (high bits)",
@@ -119,11 +144,23 @@ def load_text(args):
             if p.is_file():
                 parts.append(p.read_text(errors="replace"))
         return "\n".join(parts)
-    # Patch mode: normalize by stripping the leading '+' from added lines so
-    # structural checks see resulting-source content, not diff markers.
+    # Patch mode: normalize to the RESULTING SOURCE so structural checks see
+    # post-patch content, not diff markers. Removed lines ('-') are dropped
+    # (they are not in the result); added ('+') and context (' ') lines have
+    # their single leading marker stripped. This makes the dangling-brace
+    # pattern in a broken patch visible to the checks.
     text = Path(args.patch).read_text(errors="replace")
-    return "\n".join(line[1:] if line.startswith("+") else line
-                     for line in text.splitlines())
+    out = []
+    for line in text.splitlines():
+        if line.startswith("-"):
+            continue  # removed line: not part of the resulting source
+        if line.startswith("+"):
+            out.append(line[1:])
+        elif line.startswith(" "):
+            out.append(line[1:])
+        else:
+            out.append(line)  # headers (@@, diff --git, etc.) kept as-is
+    return "\n".join(out)
 
 
 def main():

@@ -954,13 +954,13 @@ diff --git a/apps/openmw/mwgui/draganddrop.cpp b/apps/openmw/mwgui/draganddrop.c
 +            return info;
 +        info.mItem = mItem.mBase;
 +        info.mCount = mDraggedCount;
-+        // Lua-started drag: generation is starter-only capability, omitted
-+        // here so another mod cannot steal complete/cancel. Vanilla-started
-+        // drag exposes it for IE click-place (cooperative-trust residual).
-+        info.mGeneration = mGeneration; // dragId: staleness only, not a capability
 +        info.mSourceObject = mOriginalSourceObject;
 +        info.mSourceKind = mOriginalSourceKind;
 +        info.mStartedByLua = mStartedByLua;
++        // A Lua starter alone receives its generation from startDrag. Only
++        // vanilla-started drags expose one here for IE click-place checks.
++        if (!mStartedByLua)
++            info.mGeneration = mGeneration;
 +        info.mBound = (mItem.mFlags & ItemStack::Flag_Bound) != 0;
 +        return info;
 +    }
@@ -1884,7 +1884,7 @@ diff --git a/apps/openmw/mwgui/draganddrop.hpp b/apps/openmw/mwgui/draganddrop.h
 +            bool mActive = false;
 +            MWWorld::Ptr mItem;
 +            std::size_t mCount = 0;
-+            std::uint64_t mGeneration = 0;
++            std::uint64_t mGeneration = 0; // zero for Lua-started drags
 +            MWWorld::Ptr mSourceObject;
 +            std::string mSourceKind;
 +            bool mStartedByLua = false;
@@ -2080,10 +2080,10 @@ diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventory
          mPreview->updatePtr(mPtr);
          mPreview->rebuild();
          mPreview->update();
-@@ -205,6 +237,18 @@
- 
+@@ -205,5 +237,18 @@
      void InventoryWindow::clear()
      {
++        invalidateLuaClickQueue();
 +        // Release our texture reference; Lua-held resources share ownership
 +        // and keep the (now frozen) texture alive, never dangling.
 +        if (mAvatarImage)
@@ -2099,7 +2099,14 @@ diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventory
          mPtr = MWWorld::Ptr();
          mTradeModel = nullptr;
          mSortModel = nullptr;
-@@ -292,6 +336,8 @@
+@@ -230,4 +275,6 @@
+     void InventoryWindow::setGuiMode(GuiMode mode)
+     {
++        if (mGuiMode != mode)
++            invalidateLuaClickQueue();
+         if (Settings::gui().mControllerMenus && mGuiMode == mode && isVisible())
+             return;
+@@ -292,6 +339,8 @@
          }
  
          const ItemStack& item = mTradeModel->getItem(index);
@@ -2108,7 +2115,7 @@ diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventory
          const ESM::RefId& sound = item.mBase.getClass().getDownSoundId(item.mBase);
  
          MWWorld::Ptr object = item.mBase;
-@@ -416,12 +462,33 @@
+@@ -416,12 +465,33 @@
      void InventoryWindow::dragItem(MyGUI::Widget* /*sender*/, std::size_t count)
      {
          ensureSelectedItemUnequipped(static_cast<int>(count));
@@ -2137,14 +2144,14 @@ diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventory
 +                click.mCount = count;
 +                click.mEquipped = item.mType == ItemStack::Type_Equipped;
 +                click.mGeneration = ++mLuaClickGeneration;
-+                mLuaClickQueue.push_back(click);
++                enqueueLuaInventoryClick(std::move(click));
 +            }
 +            return;
 +        }
          ensureSelectedItemUnequipped(static_cast<int>(count));
          mItemTransfer->apply(mTradeModel->getItem(mSelectedItem), count, *mItemView);
          notifyContentChanged();
-@@ -429,6 +496,28 @@
+@@ -429,6 +499,28 @@
  
      void InventoryWindow::sellItem(MyGUI::Widget* /*sender*/, std::size_t count)
      {
@@ -2166,14 +2173,14 @@ diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventory
 +                click.mCount = count;
 +                click.mEquipped = item.mType == ItemStack::Type_Equipped;
 +                click.mGeneration = ++mLuaClickGeneration;
-+                mLuaClickQueue.push_back(click);
++                enqueueLuaInventoryClick(std::move(click));
 +            }
 +            return;
 +        }
          ensureSelectedItemUnequipped(static_cast<int>(count));
          const ItemStack& item = mTradeModel->getItem(mSelectedItem);
          const ESM::RefId& sound = item.mBase.getClass().getUpSoundId(item.mBase);
-@@ -468,8 +557,10 @@
+@@ -468,8 +560,10 @@
      {
          const ItemStack& item = mTradeModel->getItem(mSelectedItem);
          ensureSelectedItemUnequipped(static_cast<int>(count));
@@ -2186,7 +2193,7 @@ diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventory
          notifyContentChanged();
  
          const bool wasEquipped = item.mType == ItemStack::Type_Equipped;
-@@ -702,20 +793,102 @@
+@@ -702,20 +796,101 @@
          // else: will be updated in open()
      }
  
@@ -2280,7 +2287,6 @@ diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventory
 +        }
 +        return false; // unobservable/refused use: drag remains, honest false
 +    }
-+
      void InventoryWindow::onAvatarClicked(MyGUI::Widget* /*sender*/)
      {
          if (mDragAndDrop->mIsOnDragAndDrop)
@@ -2299,27 +2305,41 @@ diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventory
          }
          else
          {
-@@ -792,12 +965,61 @@
+@@ -772,3 +947,4 @@
+     void InventoryWindow::onFrame(float dt)
+     {
++        refreshLuaClickContext();
+         updateEncumbranceBar();
+@@ -792,12 +968,143 @@
  
      void InventoryWindow::setTrading(bool trading)
      {
++        if (trading != mTrading)
++        {
++            invalidateLuaClickQueue();
++        }
 +        if (trading && !mTrading)
 +            mLuaBorrowGeneration = 0; // new barter session
          mTrading = trading;
 +        if (!trading)
 +        {
-+            mLuaClickQueue.clear(); // no stale sell clicks across barter exit
++            invalidateLuaClickQueue(); // no stale sell clicks across barter exit
 +            clearLuaBorrow(); // leaked borrow must never hide outside barter
 +            mLuaBorrowGeneration = 0;
 +        }
++        refreshLuaClickContext();
 +    }
 +
-+    void InventoryWindow::setLuaInventoryCapture(bool enabled)
++    void InventoryWindow::setLuaInventoryCapture(bool enabled, LuaClickOwner owner)
 +    {
++        refreshLuaClickContext();
++        if (!enabled || enabled != mLuaCapture || owner != mLuaClickOwner)
++            invalidateLuaClickQueue();
 +        mLuaCapture = enabled;
++        if (enabled)
++            mLuaClickOwner = owner;
 +        if (!enabled)
 +        {
-+            mLuaClickQueue.clear();
 +            clearLuaBorrow();
 +        }
 +    }
@@ -2342,13 +2362,86 @@ diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventory
 +            mItemView->update();
 +    }
 +
-+    InventoryWindow::LuaInventoryClick InventoryWindow::pollLuaInventoryClick()
++    void InventoryWindow::invalidateLuaClickQueue()
 +    {
-+        if (mLuaClickQueue.empty())
-+            return LuaInventoryClick{};
-+        LuaInventoryClick click = mLuaClickQueue.front();
-+        mLuaClickQueue.erase(mLuaClickQueue.begin());
-+        return click;
++        mLuaClickQueue.clear();
++        ++mLuaClickContextGeneration;
++    }
++
++    void InventoryWindow::refreshLuaClickContext()
++    {
++        MWBase::WindowManager* windowManager = MWBase::Environment::get().getWindowManager();
++        TradeWindow* trade = windowManager->getTradeWindow();
++        const MWWorld::Ptr merchant = trade ? trade->getPtr() : MWWorld::Ptr();
++        const GuiMode mode = windowManager->getMode();
++        const MWWorld::Ptr container = windowManager->getOpenContainerObject();
++        const MWWorld::Ptr companion = windowManager->getOpenCompanionObject();
++        if (!mLuaClickContextInitialized)
++            mLuaClickContextInitialized = true;
++        else if (mode != mLuaClickContextMode || container != mLuaClickContextContainer
++            || companion != mLuaClickContextCompanion || merchant != mLuaClickContextMerchant
++            || mTrading != mLuaClickContextTrading)
++            invalidateLuaClickQueue();
++        mLuaClickContextMode = mode;
++        mLuaClickContextContainer = container;
++        mLuaClickContextCompanion = companion;
++        mLuaClickContextMerchant = merchant;
++        mLuaClickContextTrading = mTrading;
++    }
++
++    void InventoryWindow::enqueueLuaInventoryClick(LuaInventoryClick click)
++    {
++        refreshLuaClickContext();
++        if (mLuaClickQueue.size() >= 32)
++            mLuaClickQueue.erase(mLuaClickQueue.begin());
++        click.mOwner = mLuaClickOwner;
++        click.mContextGeneration = mLuaClickContextGeneration;
++        click.mMode = mGuiMode;
++        click.mTarget = click.mAction == "sell" ? mLuaClickContextMerchant
++                      : click.mMode == GM_Container ? mLuaClickContextContainer
++                      : click.mMode == GM_Companion ? mLuaClickContextCompanion
++                                                   : MWWorld::Ptr();
++        click.mExpiresAt = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
++        mLuaClickQueue.push_back(std::move(click));
++    }
++
++    InventoryWindow::LuaInventoryClick InventoryWindow::pollLuaInventoryClick(LuaClickOwner owner)
++    {
++        refreshLuaClickContext();
++        while (!mLuaClickQueue.empty())
++        {
++            const LuaInventoryClick& pending = mLuaClickQueue.front();
++            if (pending.mContextGeneration != mLuaClickContextGeneration || pending.mOwner != mLuaClickOwner
++                || pending.mMode != mGuiMode || pending.mExpiresAt <= std::chrono::steady_clock::now()
++                || !mLuaCapture || pending.mTarget.isEmpty())
++            {
++                mLuaClickQueue.erase(mLuaClickQueue.begin());
++                continue;
++            }
++            if (pending.mOwner != owner)
++                return LuaInventoryClick{};
++            const GuiMode mode = MWBase::Environment::get().getWindowManager()->getMode();
++            TradeWindow* trade = MWBase::Environment::get().getWindowManager()->getTradeWindow();
++            const MWWorld::Ptr currentTarget = pending.mAction == "sell"
++                ? (trade ? trade->getPtr() : MWWorld::Ptr())
++                : pending.mMode == GM_Container
++                ? MWBase::Environment::get().getWindowManager()->getOpenContainerObject()
++                : pending.mMode == GM_Companion
++                ? MWBase::Environment::get().getWindowManager()->getOpenCompanionObject()
++                : MWWorld::Ptr();
++            if (mode != pending.mMode || currentTarget != pending.mTarget
++                || (pending.mAction == "sell" && !mTrading)
++                || (pending.mAction == "transfer"
++                    && pending.mMode != GM_Container && pending.mMode != GM_Companion))
++            {
++                mLuaClickQueue.erase(mLuaClickQueue.begin());
++                continue;
++            }
++            LuaInventoryClick click = std::move(mLuaClickQueue.front());
++            mLuaClickQueue.erase(mLuaClickQueue.begin());
++            return click;
++        }
++        return LuaInventoryClick{};
      }
  
      void InventoryWindow::dirtyPreview()
@@ -2361,7 +2454,7 @@ diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventory
  
          updateArmorRating();
      }
-@@ -873,7 +1095,7 @@
+@@ -873,7 +1180,7 @@
              throw std::runtime_error("Added item not found");
  
          if (mDragAndDrop->mIsOnDragAndDrop)
@@ -2370,7 +2463,7 @@ diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventory
  
          if (MyGUI::InputManager::getInstance().isAltPressed())
          {
-@@ -883,7 +1105,7 @@
+@@ -883,7 +1190,7 @@
          }
          else
          {
@@ -2379,7 +2472,7 @@ diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventory
          }
  
          MWBase::Environment::get().getWindowManager()->updateSpellWindow();
-@@ -952,6 +1174,8 @@
+@@ -952,6 +1259,8 @@
      void InventoryWindow::rebuildAvatar()
      {
          mPreview->rebuild();
@@ -2388,7 +2481,7 @@ diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventory
      }
  
      void InventoryWindow::onInventoryUpdate(const MWWorld::Ptr& ptr)
-@@ -1126,4 +1350,1116 @@
+@@ -1126,4 +1435,1116 @@
          mItemView->setActiveControllerWindow(active);
          WindowBase::setActiveControllerWindow(active);
      }
@@ -3508,12 +3601,13 @@ diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventory
 diff --git a/apps/openmw/mwgui/inventorywindow.hpp b/apps/openmw/mwgui/inventorywindow.hpp
 --- a/apps/openmw/mwgui/inventorywindow.hpp
 +++ b/apps/openmw/mwgui/inventorywindow.hpp
-@@ -10,11 +10,23 @@
+@@ -10,11 +10,24 @@
  
  #include <osg/Vec2i>
  
 +#include <cstddef>
 +#include <cstdint>
++#include <chrono>
 +#include <utility>
  #include <memory>
 +#include <string>
@@ -3532,7 +3626,7 @@ diff --git a/apps/openmw/mwgui/inventorywindow.hpp b/apps/openmw/mwgui/inventory
  }
  
  namespace MWGui
-@@ -44,11 +56,154 @@
+@@ -44,11 +57,164 @@
          /// start trading, disables item drag&drop
          void setTrading(bool trading);
  
@@ -3542,17 +3636,27 @@ diff --git a/apps/openmw/mwgui/inventorywindow.hpp b/apps/openmw/mwgui/inventory
 +        // the engine trade model / ItemTransfer-to-world. Plain drag,
 +        // equip/use and Interface Alt-drop are untouched. Lua then owns
 +        // the single offer/transfer exactly once (IE finalize/transferInto).
++        enum class LuaClickOwner
++        {
++            PollApi,
++            EventPoller
++        };
 +        struct LuaInventoryClick
 +        {
 +            bool mOk = false;
 +            std::string mAction; // "sell" | "transfer"
 +            MWWorld::Ptr mItem;
++            MWWorld::Ptr mTarget;
 +            std::size_t mCount = 0;
 +            bool mEquipped = false;
 +            std::uint64_t mGeneration = 0;
++            std::uint64_t mContextGeneration = 0;
++            GuiMode mMode = GM_None;
++            LuaClickOwner mOwner = LuaClickOwner::PollApi;
++            std::chrono::steady_clock::time_point mExpiresAt{};
 +        };
-+        void setLuaInventoryCapture(bool enabled);
-+        LuaInventoryClick pollLuaInventoryClick();
++        void setLuaInventoryCapture(bool enabled, LuaClickOwner owner = LuaClickOwner::PollApi);
++        LuaInventoryClick pollLuaInventoryClick(LuaClickOwner owner = LuaClickOwner::PollApi);
 +
 +        // Lua barter borrow (view-only hide/unhide, exact Ptr, soul/charge
 +        // identity untouched). Capture + trading required; generation is
@@ -3687,7 +3791,7 @@ diff --git a/apps/openmw/mwgui/inventorywindow.hpp b/apps/openmw/mwgui/inventory
  
          void rebuildAvatar();
  
-@@ -113,11 +268,38 @@
+@@ -113,11 +279,49 @@
          int mLastXSize;
          int mLastYSize;
  
@@ -3724,10 +3828,21 @@ diff --git a/apps/openmw/mwgui/inventorywindow.hpp b/apps/openmw/mwgui/inventory
 +        bool mLuaCapture = false;
 +        std::vector<LuaInventoryClick> mLuaClickQueue;
 +        std::uint64_t mLuaClickGeneration = 0;
++        std::uint64_t mLuaClickContextGeneration = 0;
++        LuaClickOwner mLuaClickOwner = LuaClickOwner::PollApi;
++        bool mLuaClickContextInitialized = false;
++        GuiMode mLuaClickContextMode = GM_None;
++        MWWorld::Ptr mLuaClickContextContainer;
++        MWWorld::Ptr mLuaClickContextCompanion;
++        MWWorld::Ptr mLuaClickContextMerchant;
++        bool mLuaClickContextTrading = false;
++        void invalidateLuaClickQueue();
++        void refreshLuaClickContext();
++        void enqueueLuaInventoryClick(LuaInventoryClick click);
  
          void toggleMaximized();
  
-@@ -146,6 +328,9 @@
+@@ -146,6 +350,9 @@
          void onFilterChanged(MyGUI::Widget* sender);
          void onNameFilterChanged(MyGUI::EditBox* sender);
          void onAvatarClicked(MyGUI::Widget* sender);
@@ -4998,14 +5113,15 @@ diff --git a/apps/openmw/mwlua/uibindings.cpp b/apps/openmw/mwlua/uibindings.cpp
          api["setCursorVisible"] = [luaManager = context.mLuaManager](bool visible) {
              luaManager->addAction(
                  [visible] { MWBase::Environment::get().getWindowManager()->setCursorVisible(visible); });
-@@ -473,6 +1046,2178 @@
+@@ -473,6 +1046,2190 @@
          // TODO
          // api["_showMouseCursor"] = [](bool) {};
  
 +
 +        // Drag bridge + character preview (player context only; menu gets refused results).
-+        // Generation is caller-held and mandatory for complete/cancel: read it
-+        // from startDrag/getDraggedItem and pass it back; finish() bumps it.
++        // A Lua starter receives its private generation only from startDrag;
++        // getDraggedItem exposes generations only for vanilla-started drags.
++        // finish() bumps the generation so stale caller-held values fail.
 +        auto dragResult = [](sol::this_state thisState, const MWGui::DragAndDrop::LuaDragResult& r) {
 +            sol::table res(thisState, sol::create);
 +            res["ok"] = r.mOk;
@@ -6372,7 +6488,8 @@ diff --git a/apps/openmw/mwlua/uibindings.cpp b/apps/openmw/mwlua/uibindings.cpp
 +            if (!info.mActive)
 +                return sol::nil;
 +            sol::table res(thisState, sol::create);
-+            res["dragId"] = static_cast<double>(info.mGeneration);
++            if (info.mGeneration != 0)
++                res["dragId"] = static_cast<double>(info.mGeneration);
 +            res["item"] = LObject(info.mItem);
 +            res["count"] = static_cast<double>(info.mCount);
 +            if (!info.mSourceObject.isEmpty())
@@ -6399,10 +6516,16 @@ diff --git a/apps/openmw/mwlua/uibindings.cpp b/apps/openmw/mwlua/uibindings.cpp
 +                res["reason"] = "not-dragging";
 +                return res;
 +            }
-+            res["dragId"] = static_cast<double>(info.mGeneration);
++            if (info.mGeneration != 0)
++                res["dragId"] = static_cast<double>(info.mGeneration);
 +            res["count"] = static_cast<double>(info.mCount);
 +            if (*kind == "holder")
 +            {
++                if (info.mGeneration == 0)
++                {
++                    res["reason"] = "starter-generation-required";
++                    return res;
++                }
 +                auto holder = target.get<sol::optional<LObject>>("holder");
 +                if (!holder.has_value())
 +                    throw std::logic_error("checkDrop: holder expected");
@@ -6782,7 +6905,8 @@ diff --git a/apps/openmw/mwlua/uibindings.cpp b/apps/openmw/mwlua/uibindings.cpp
 +                    queued->mClickCapture = false;
 +                    queued->mClickWindows.clear();
 +                }
-+                windowManager->getInventoryWindow()->setLuaInventoryCapture(false);
++                windowManager->getInventoryWindow()->setLuaInventoryCapture(
++                    false, MWGui::InventoryWindow::LuaClickOwner::EventPoller);
 +                return true;
 +            }
 +            // Validate fully before mutating any state. Only Inventory
@@ -6802,7 +6926,8 @@ diff --git a/apps/openmw/mwlua/uibindings.cpp b/apps/openmw/mwlua/uibindings.cpp
 +                queued->mClickWindows = windows;
 +                queued->mClickCapture = true;
 +            }
-+            windowManager->getInventoryWindow()->setLuaInventoryCapture(true);
++            windowManager->getInventoryWindow()->setLuaInventoryCapture(
++                true, MWGui::InventoryWindow::LuaClickOwner::EventPoller);
 +            return true;
 +        };
 +        // Coalesced change events: eventHandlers dispatch + pollEvents,
@@ -6829,7 +6954,8 @@ diff --git a/apps/openmw/mwlua/uibindings.cpp b/apps/openmw/mwlua/uibindings.cpp
 +                if (windowManager->getDragAndDrop())
 +                {
 +                    const auto info = windowManager->getDragAndDrop()->getLuaDragInfo();
-+                    dragSig = std::to_string(info.mActive) + ":" + std::to_string(info.mGeneration)
++                    dragSig = std::to_string(info.mActive) + ":"
++                        + std::to_string(windowManager->getDragAndDrop()->getGeneration())
 +                        + ":" + std::to_string(info.mCount);
 +                }
 +                std::string barterSig;
@@ -6881,7 +7007,8 @@ diff --git a/apps/openmw/mwlua/uibindings.cpp b/apps/openmw/mwlua/uibindings.cpp
 +                if (capture && windowManager->getInventoryWindow())
 +                    for (int i = 0; i < 64; ++i)
 +                    {
-+                        const auto click = windowManager->getInventoryWindow()->pollLuaInventoryClick();
++                        const auto click = windowManager->getInventoryWindow()->pollLuaInventoryClick(
++                            MWGui::InventoryWindow::LuaClickOwner::EventPoller);
 +                        if (!click.mOk)
 +                            break;
 +                        sol::table event = push("UiItemClicked");
@@ -7523,7 +7650,7 @@ diff --git a/files/lua_api/openmw/ui.lua b/files/lua_api/openmw/ui.lua
  -- @return openmw.util#Vector2
  
  --- Set whether the mouse cursor is visible.
-@@ -387,6 +398,96 @@
+@@ -387,6 +398,98 @@
  -- @field openmw.util#Vector2 size Size of the resource in the texture. (0, 0) by default. 0 means the whole texture size is used.
  
  ---
@@ -7533,9 +7660,9 @@ diff --git a/files/lua_api/openmw/ui.lua b/files/lua_api/openmw/ui.lua
 +-- in a container/companion/corpse are refused before any crime hook/move.
 +-- completeDrag{generation, target} / cancelDrag{generation} (returns to the original source, even
 +-- after mode exit; Esc/mode-exit do the same). Generation is mandatory
-+-- caller-held capability: startDrag returns it only to the starter and
-+-- getDraggedItem omits it for Lua-started drags (vanilla-started drags expose
-+-- it for click-place). finish() bumps it, so a stale generation can never
++-- caller-held capability: startDrag returns it only to its Lua starter;
++-- getDraggedItem reports 0 for Lua-started drags and exposes it only for
++-- vanilla-started drags (for click-place). finish() bumps it, so stale values cannot
 +-- double-complete; failures echo the caller generation (start failures leak
 +-- no live generation). Use the returned count, it may be clamped on
 +-- revalidation. Commit revalidates player state, equipped state and source
@@ -7562,8 +7689,10 @@ diff --git a/files/lua_api/openmw/ui.lua b/files/lua_api/openmw/ui.lua
 +-- model or transferring to the world. Plain drag, equip/use and
 +-- Interface-mode Alt-drop are unchanged. Poll every frame while a
 +-- container/companion/barter menu is open; each click is returned
-+-- exactly once, FIFO, with a monotonic generation. Disabling capture
-+-- or leaving barter clears queued clicks.
++-- exactly once, FIFO, with a monotonic generation. Direct polling and
++-- pollEvents have separate capture owners; changing owner, mode, target,
++-- trading state, or disabling capture invalidates queued clicks. Entries
++-- expire after 250 ms and the queue is capped at 32.
 +-- @function [parent=#ui] setVanillaInventoryCapture
 +-- @param #boolean enabled
 +-- @return #boolean ok (false in menu context / no inventory window)
@@ -7620,7 +7749,7 @@ diff --git a/files/lua_api/openmw/ui.lua b/files/lua_api/openmw/ui.lua
  -- Register a hardware cursor backed by a texture in the virtual filesystem. Use the result as a widget's `props.cursor`, or pass it to @{#(ui).setCursor} to override all widget cursors.
  -- Registering the same name again replaces the cursor in the current Lua context (MENU or PLAYER), including for existing widgets and overrides.
  -- Cursor resources compare equal when their names and Lua contexts match.
-@@ -430,3 +531,366 @@
+@@ -430,3 +533,369 @@
  -- @field #number rotation Optional clockwise rotation in radians (0 by default). The hotspot is specified in the final rotated cursor canvas - rotation does not enlarge that canvas.
  
  return nil
@@ -7741,10 +7870,13 @@ diff --git a/files/lua_api/openmw/ui.lua b/files/lua_api/openmw/ui.lua
 +-- use/world targets refuse (vanilla drop path not exposed);
 +-- checkUseItem/equipItems/unequipSlots require explicit actor.
 +-- @function [parent=#ui] getDrag
-+-- @return #table {dragId, item, count, from, fromKind, bound} or nil
++-- @return #table {dragId, item, count, from, fromKind, bound} or nil; dragId
++-- is present only for vanilla-started drags
 +-- @function [parent=#ui] checkDrop
 +-- @param #table target {kind='holder',holder}|{kind='use',actor}|{kind='world'}
-+-- @return #table {ok, reason, dragId, count, crime, bound, equipped}
++-- @return #table {ok, reason, dragId, count, crime, bound, equipped};
++-- holder checks require the vanilla drag generation (Lua starters use
++-- checkDragComplete with the generation returned by startDrag)
 +-- @function [parent=#ui] startDragQueued
 +-- @param #GameObject from
 +-- @param #GameObject item

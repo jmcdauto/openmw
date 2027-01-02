@@ -1,12 +1,14 @@
 # CI kit exhaustive API successor rev173 (exact, fork root layout)
 - `.github/workflows/openmw-ie.yml` workflow_dispatch only,
   OPENMW_REV f5641620fc052991563a42dc4b79923d0ebf1097,
-  PATCH_SHA256 104c9ccf07d7a259eb6f67e9a7582b34ca9d3eba8e6285143555d0aa4e22f9f5,
+  PATCH_SHA256 7832d18d0800ac44ca425e8a09ed46c1da70ef63f31d52d7de511b1984fe5a4c,
   BRIDGE_SHA256 9525e51779eb74b2fd03bcdc920f4b890a1db2ca70d4cd444bbd57c28f073839.
   Only change vs ff28ba66 workflow: PATCH_SHA256 line.
 - `ci-kit/ie-drag-paperdoll-clean.patch` = combined pristine->rev173
-  patch (25 files, 104c9ccf07d7a259eb6f67e9a7582b34ca9d3eba8e6285143555d0aa4e22f9f5). Filename kept: workflow picks patch by this basename+pin.
-  Byte-equal to engine/engine-patch/ie-exhaustive-api-successor.patch.
+  patch (25 files, 7832d18d0800ac44ca425e8a09ed46c1da70ef63f31d52d7de511b1984fe5a4c). Filename kept: workflow picks patch by this basename+pin.
+  Same as engine/engine-patch/ie-exhaustive-api-successor.patch except a
+  comment-only TODO resolution in apps/openmw/mwlua/uibindings.cpp (patch
+  line ~5002); see ci-kit/DRAG-BRIDGE-GAPS.md.
 - `ci-kit/drag-bridge.lua` unchanged 9525e517. `ci-kit/INSTALL-PROOF.md`
   rev173. Root `.gitattributes`: *.patch -text, ci-kit/*.patch -text.
 Submit ASAP: commit these at fork root (overwrite every other

@@ -1,4 +1,5 @@
-# IE drag-API Windows build kit — held package, not yet run.
+# IE drag-API Windows build kit — manual-trigger package kit.
+# Run history (last verified 2026-12-30): 4 runs, 3 failures + 1 success.
 # Adapted from upstream OpenMW .github/workflows/windows.yml at pinned rev
 # f5641620fc052991563a42dc4b79923d0ebf1097 (windows-2022, MSVC 2022).
 # Differences: pinned-rev checkout, patch SHA verify + apply-check fail-fast,

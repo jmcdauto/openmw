@@ -4999,8 +4999,10 @@ diff --git a/apps/openmw/mwlua/uibindings.cpp b/apps/openmw/mwlua/uibindings.cpp
              luaManager->addAction(
                  [visible] { MWBase::Environment::get().getWindowManager()->setCursorVisible(visible); });
 @@ -473,6 +1046,2178 @@
-         // TODO
-         // api["_showMouseCursor"] = [](bool) {};
+-        // TODO
+-        // api["_showMouseCursor"] = [](bool) {};
++        // _showMouseCursor is intentionally not bound: the public setCursorVisible
++        // API above already covers cursor visibility; no private hook is needed.
  
 +
 +        // Drag bridge + character preview (player context only; menu gets refused results).

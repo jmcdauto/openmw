@@ -2,7 +2,9 @@ name: openmw-ie-clean
 # Layout in the fork (exact): this file at .github/workflows/openmw-ie.yml,
 # patch at ci-kit/ie-drag-paperdoll-clean.patch, root .gitattributes with
 # "*.patch -text" and "ci-kit/*.patch -text".
-# VERIFY-V4: fork master DIVERGED from OPENMW_REV (864 ahead / 34 behind),
+# VERIFY-V4: fork branches DIVERGE from OPENMW_REV (fork history and the
+# pinned upstream revision are on different lines; exact ahead/behind counts
+# drift over time and are intentionally not tracked here),
 # so no ancestor check can ever pass and building fork HEAD is WRONG.
 # Kit (this workflow+patch) checks out to kit/; build source checks out
 # EXACT OPENMW_REV from upstream OpenMW/openmw to src/; HEAD==OPENMW_REV
@@ -16,7 +18,7 @@ permissions:
   contents: read
 env:
   OPENMW_REV: f5641620fc052991563a42dc4b79923d0ebf1097
-  PATCH_SHA256: 104c9ccf07d7a259eb6f67e9a7582b34ca9d3eba8e6285143555d0aa4e22f9f5
+  PATCH_SHA256: 7832d18d0800ac44ca425e8a09ed46c1da70ef63f31d52d7de511b1984fe5a4c
   BRIDGE_SHA256: 9525e51779eb74b2fd03bcdc920f4b890a1db2ca70d4cd444bbd57c28f073839
   MSVC: "2022"
   AQT_VER: v3.1.15

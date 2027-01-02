@@ -217,16 +217,16 @@ def main():
     record("parity-patch-count",
            "exactly one *.patch in the whole repo",
            len(all_patches) == 1,
-           f"found={[str(p.relative_to(ROOT)) for p in all_patches]}")
+           f"found={[p.relative_to(ROOT).as_posix() for p in all_patches]}")
 
     # the single patch must be the canonical one (by path and by sha)
     if len(all_patches) == 1:
         the_patch = all_patches[0]
         record("parity-canon-is-only-patch",
                "the sole *.patch is the canonical patch",
-               str(the_patch.relative_to(ROOT)) == canon_rel
+               the_patch.relative_to(ROOT).as_posix() == canon_rel
                and sha256_file(the_patch) == canon_sha,
-               f"path={the_patch.relative_to(ROOT)} canon={canon_rel} "
+               f"path={the_patch.relative_to(ROOT).as_posix()} canon={canon_rel} "
                f"sha={sha256_file(the_patch)} canon_sha={canon_sha}")
     else:
         record("parity-canon-is-only-patch",
@@ -248,7 +248,7 @@ def main():
             continue
         for key, (decl_name, decl_sha) in declared.items():
             if p.name == decl_name or sha256_file(p) == decl_sha:
-                root_dupes.append(f"{rel} (matches {key} {decl_name})")
+                root_dupes.append(f"{rel.as_posix()} (matches {key} {decl_name})")
     record("parity-no-root-dupes",
            "no root-level file duplicates a declared ci-kit artefact",
            not root_dupes, f"duplicates={root_dupes}")
@@ -258,7 +258,7 @@ def main():
     declared_patch_names = {Path(node["path"]).name
                             for node in (v.get("canonicalPatch", {}),)
                             if isinstance(node, dict) and node.get("path")}
-    undeclared = [str(p.relative_to(ROOT)) for p in all_patches
+    undeclared = [p.relative_to(ROOT).as_posix() for p in all_patches
                   if p.name not in declared_patch_names]
     record("parity-no-undeclared-patch",
            "every *.patch in the repo is declared in VERSION.json",

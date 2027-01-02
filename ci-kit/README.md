@@ -1,4 +1,4 @@
-# CI31 kit conclusive-fix4 rev174 — HELD, compile-probe only
+# CI31 kit superset stale-click rev175 — HELD, compile-probe only
 Do NOT submit without Jack go. No activation/install from this kit.
 
 ## Stage 0 — single canonical version manifest + fail-closed parity
@@ -10,8 +10,11 @@ SHA256 for `master` and `ie-drag-ci`. There is exactly **one** patch surface
 in the kit: `ci-kit/ie-drag-paperdoll-clean.patch`. Any other `*.patch`
 anywhere in the repo is a FAIL.
 
-**Canonical line: master rev174.** The canonical paperdoll patch is master's
-rev174 patch `3f850019…`; `ie-drag-ci` rev173 must adopt it to reach parity.
+**Canonical line: rev175 superset.** The canonical paperdoll patch is the
+rev175 superset stale-click patch `287a653c…` (combines PR #3 capture-token
+authorisation + PR #2 session-validity into one unified drop-precedence
+surface; conclusive layer rev174 preserved byte-identical). `master` rev174
+and `ie-drag-ci` rev173 must adopt it to reach parity.
 
 Run the fail-closed checker (stdlib-only, no new dependencies):
 
@@ -28,27 +31,34 @@ verified), so the PR branch itself can be green
 locally while full mode honestly reports current divergence.
 
 **Current parity status:** `singlePatchParity = false`. As of this commit,
-master (rev174) carries paperdoll patch `3f850019…` (matches the canonical
-manifest) while ie-drag-ci (rev173) carries `104c9ccf…` (does NOT match). The
-two lines **diverge**. This packet records that honestly and does NOT
-overwrite either line to force parity; full-mode checker is expected to FAIL
-on ie-drag-ci until it adopts the canonical patch.
+the canonical rev175 superset is `287a653c…` (this branch); `master` (rev174)
+still carries paperdoll patch `3f850019…` (does NOT match) while `ie-drag-ci`
+(rev173) carries `104c9ccf…` (does NOT match). The lines **diverge** from the
+new canonical. This packet records that honestly and does NOT overwrite either
+line to force parity; full-mode checker is expected to FAIL on both until
+they adopt the canonical rev175 patch. `--local-only` is green (local files
+agree with this manifest).
 
 ### Deferred (explicit)
 
 Each deferred item is a named tuple of (item, current state, what unblocks
 it, owner/next step):
 
-1. **ie-drag-ci rev173 parity adoption** — current state: ie-drag-ci rev173
-   carries paperdoll patch `104c9ccf…`; canonical is master rev174
-   `3f850019…`; parity = false. Unblocks when: ie-drag-ci adopts the
-   canonical patch (byte-identical to `3f850019…`). Owner/next step: next
-   packet / Pliebus.
-2. **full-mode parity check in CI** — current state: the `stage0-check`
+1. **master rev174 -> rev175 superset adoption** — current state: master
+   rev174 carries paperdoll patch `3f850019…`; canonical is now rev175
+   superset `287a653c…`; parity = false. Unblocks when: master adopts the
+   canonical rev175 patch (byte-identical to `287a653c…`). Owner/next step:
+   next packet / Pliebus.
+2. **ie-drag-ci rev173 parity adoption** — current state: ie-drag-ci rev173
+   carries paperdoll patch `104c9ccf…`; canonical is rev175 superset
+   `287a653c…`; parity = false. Unblocks when: ie-drag-ci adopts the
+   canonical rev175 patch (byte-identical to `287a653c…`). Owner/next step:
+   next packet / Pliebus.
+3. **full-mode parity check in CI** — current state: the `stage0-check`
    workflow gates only on `--local-only`; full-mode parity is not run in CI.
-   Unblocks when: parity becomes true (ie-drag-ci adopts the canonical
-   patch). Owner/next step: Pliebus / next packet.
-3. **required status check** — current state: the `stage0-check` workflow's
+   Unblocks when: parity becomes true (master and ie-drag-ci adopt the
+   canonical rev175 patch). Owner/next step: Pliebus / next packet.
+4. **required status check** — current state: the `stage0-check` workflow's
    `check` job is advisory only until it is set as a required status check in
    master branch protection. Unblocks when: branch protection for master sets
    the `check` job (stage0-check workflow) as a required status check.
@@ -69,10 +79,10 @@ from within the PR.
 
 - `.github/workflows/openmw-ie.yml` workflow_dispatch only,
   OPENMW_REV f5641620fc052991563a42dc4b79923d0ebf1097,
-  PATCH_SHA256 3f8500199c53e8bd68318e413cc54ae7a73dcb382422120bf357a91c47596622,
+  PATCH_SHA256 051daa5737fe9a96c9d2886529860d3bf9addec96ed42a1107aebed9d2bf2a94,
   BRIDGE_SHA256 9525e51779eb74b2fd03bcdc920f4b890a1db2ca70d4cd444bbd57c28f073839.
-- `ci-kit/ie-drag-paperdoll-clean.patch` = combined pristine->rev174
-  conclusive-fix4 patch (26 files, 3f8500199c53e8bd68318e413cc54ae7a73dcb382422120bf357a91c47596622).
+- `ci-kit/ie-drag-paperdoll-clean.patch` = combined pristine->rev175
+  superset stale-click patch (27 files, 051daa5737fe9a96c9d2886529860d3bf9addec96ed42a1107aebed9d2bf2a94).
   Filename kept: workflow picks patch by this basename+pin.
   Byte-equal to engine/engine-patch/ie-engine-conclusive.patch.
 - `ci-kit/drag-bridge.lua` unchanged 9525e517.

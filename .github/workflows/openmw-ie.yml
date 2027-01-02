@@ -39,8 +39,10 @@ jobs:
       - name: Stage 0 fail-closed parity gate (local)
         # Read-only gate: verifies VERSION.json is the single source of truth
         # and that every local file/workflow/README pin agrees with it.
-        # --local-only skips only the cross-branch git-ref comparison (the PR
-        # branch can be green locally while full mode reports divergence).
+        # --local-only verifies local files, hashes, workflow pins and README
+        # against VERSION.json. It does NOT run the cross-branch parity
+        # comparison; parity is NOT verified in this mode (the PR branch can be
+        # green locally while full mode reports divergence).
         # Any FAIL (missing file, hash mismatch, stale ref, competing patch)
         # fails the job before the build starts.
         shell: bash

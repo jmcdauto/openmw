@@ -1,0 +1,40 @@
+# Stage 0 fail-closed parity check -- lightweight, no build.
+# Runs on PR heads targeting master and on manual dispatch. Verifies the
+# single canonical version manifest (VERSION.json) and runs the automated
+# negative tests. Full-mode cross-branch parity is intentionally NOT run here
+# as a gate: ie-drag-ci rev173 divergence is expected to FAIL until parity is
+# adopted, so it would mask real regressions. Run it locally instead:
+#   python3 ci-kit/check-stage0.py
+name: stage0-check
+
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - "ci-kit/**"
+      - ".github/workflows/**"
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout PR head
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Validate VERSION.json
+        run: python3 -m json.tool ci-kit/VERSION.json > /dev/null
+
+      - name: Stage 0 checker (local-only, must PASS)
+        # Verifies local files, hashes, workflow pins and README against
+        # VERSION.json. Does NOT run the cross-branch parity comparison;
+        # parity is NOT verified in this mode.
+        run: python3 ci-kit/check-stage0.py --local-only
+
+      - name: Stage 0 negative tests (must fail-closed)
+        # Copies the kit to a temp tree and asserts the checker FAILs with
+        # non-zero exit for: corrupted hash, missing declared file, root
+        # duplicate patch, and absence of any unchecked outcome in checker output.
+        run: python3 ci-kit/test-stage0-negatives.py

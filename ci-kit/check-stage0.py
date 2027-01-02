@@ -19,22 +19,23 @@ Enforces that the IE drag-paperdoll kit has ONE canonical version manifest
 
 MODES
   (default)   full: includes the cross-branch git-ref parity comparison.
-  --local-only  skips ONLY the cross-branch git-ref comparison. Still no SKIP
-               labels: that mode simply does not run that check, and it prints
-               that parity was not verified. Used so the PR branch can be green
+  --local-only  verifies local files, hashes, workflow pins and README against
+               VERSION.json. It does NOT run the cross-branch parity
+               comparison; parity is NOT verified in this mode. It prints that
+               parity was not verified. Used so the PR branch can be green
                locally while full mode honestly reports current divergence.
 
 FAIL-CLOSED: every check is PASS or FAIL. Any missing file, missing field,
 unparseable input, malformed value, hash mismatch, or unavailable ref is a
-FAIL. Exit code is 0 only if every check PASSES, else 1. There are no SKIP
-outcomes anywhere.
+FAIL. Exit code is 0 only if every check PASSES, else 1. No outcome is left
+unchecked.
 
 Stdlib-only. No Lua syntax check is included (no Lua interpreter is assumed);
-omitting it keeps the checker dependency-free with no SKIP path.
+omitting it keeps the checker dependency-free with no unchecked path.
 
 Usage:
     python3 ci-kit/check-stage0.py                 # full mode
-    python3 ci-kit/check-stage0.py --local-only    # skip git-ref parity
+    python3 ci-kit/check-stage0.py --local-only    # local checks; parity not verified
 """
 
 import argparse
@@ -80,7 +81,7 @@ def extract_pin(text, key):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--local-only", action="store_true",
-                    help="skip the cross-branch git-ref parity comparison")
+                    help="local checks only; cross-branch parity NOT verified")
     args = ap.parse_args()
 
     # ---- 1. VERSION.json exists + parses + well-formed fields ----
@@ -209,10 +210,69 @@ def main():
                "no byte-duplicate competitor of canonical patch",
                not dups, f"duplicates={dups}")
 
+    # ---- 5b. repo-wide duplicate / undeclared-patch fail-closed rules ----
+    # Scan the ENTIRE repo (ci-kit + root, excluding .git) so a competing
+    # patch or a root-level copy of a declared artefact cannot hide outside
+    # ci-kit. These rules cannot regress: any duplicate/undeclared patch is a
+    # FAIL, never left unchecked.
+    def _repo_files(suffix=None):
+        out = []
+        for p in ROOT.rglob("*"):
+            if not p.is_file():
+                continue
+            rel = p.relative_to(ROOT)
+            if ".git" in rel.parts:
+                continue
+            if suffix and not p.name.endswith(suffix):
+                continue
+            out.append(p)
+        return out
+
+    # (i) more than one paperdoll patch anywhere in the repo -> FAIL
+    all_patches = _repo_files(".patch")
+    paperdoll_patches = [p for p in all_patches
+                         if "paperdoll" in p.name.lower()]
+    record("parity-single-paperdoll",
+           "exactly one paperdoll patch in the whole repo",
+           len(paperdoll_patches) == 1,
+           f"found={[str(p.relative_to(ROOT)) for p in paperdoll_patches]}")
+
+    # (ii) any root-level file duplicates a declared ci-kit artefact
+    #      (same basename or same SHA256 as canonicalPatch/apiPatch/bridge)
+    declared = {}
+    for key in ("canonicalPatch", "apiPatch", "bridge"):
+        node = v.get(key, {})
+        if isinstance(node, dict) and node.get("path"):
+            declared[key] = (Path(node["path"]).name, node.get("sha256", ""))
+    root_dupes = []
+    for p in _repo_files():
+        rel = p.relative_to(ROOT)
+        # only consider files at repo root (depth 1), not inside ci-kit etc.
+        if len(rel.parts) != 1:
+            continue
+        for key, (decl_name, decl_sha) in declared.items():
+            if p.name == decl_name or sha256_file(p) == decl_sha:
+                root_dupes.append(f"{rel} (matches {key} {decl_name})")
+    record("parity-no-root-dupes",
+           "no root-level file duplicates a declared ci-kit artefact",
+           not root_dupes, f"duplicates={root_dupes}")
+
+    # (iii) any *.patch file not declared in VERSION.json -> FAIL
+    declared_patch_names = {Path(node["path"]).name
+                            for node in (v.get("canonicalPatch", {}),
+                                         v.get("apiPatch", {}))
+                            if isinstance(node, dict) and node.get("path")}
+    undeclared = [str(p.relative_to(ROOT)) for p in all_patches
+                  if p.name not in declared_patch_names]
+    record("parity-no-undeclared-patch",
+           "every *.patch in the repo is declared in VERSION.json",
+           not undeclared, f"undeclared={undeclared}")
+
     # ---- 6. cross-branch git-ref parity (full mode only) ----
     if args.local_only:
-        print("\n[INFO] --local-only: cross-branch git-ref parity comparison "
-              "was NOT run; parity was not verified.")
+        print("\n[INFO] --local-only: verifies local files, hashes, workflow "
+              "pins and README against VERSION.json. Cross-branch parity "
+              "comparison was NOT run; parity is NOT verified in this mode.")
     else:
         git_ok = True
         try:

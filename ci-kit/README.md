@@ -14,13 +14,15 @@ rev174 patch `3f850019…`; `ie-drag-ci` rev173 must adopt it to reach parity.
 Run the fail-closed checker (stdlib-only, no new dependencies):
 
     python3 ci-kit/check-stage0.py                 # full mode (cross-branch parity)
-    python3 ci-kit/check-stage0.py --local-only    # skip only the git-ref parity check
+    python3 ci-kit/check-stage0.py --local-only    # local checks; parity NOT verified
 
-**Fail-closed** means every check is PASS or FAIL — never SKIP. Any missing
-file, malformed field, hash mismatch, stale README hash, competing patch, or
-unavailable git ref is a FAIL, and the script exits non-zero on any FAIL.
-`--local-only` simply does not run the cross-branch git-ref comparison (it
-prints that parity was not verified), so the PR branch itself can be green
+**Fail-closed** means every check is PASS or FAIL — no outcome is left
+unchecked. Any missing file, malformed field, hash mismatch, stale README
+hash, competing patch, or unavailable git ref is a FAIL, and the script exits
+non-zero on any FAIL. `--local-only` verifies local files, hashes, workflow
+pins and README against VERSION.json. It does NOT run the cross-branch parity
+comparison; parity is NOT verified in this mode (it prints that parity was not
+verified), so the PR branch itself can be green
 locally while full mode honestly reports current divergence.
 
 **Current parity status:** `singlePatchParity = false`. As of this commit,

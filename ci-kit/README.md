@@ -79,10 +79,10 @@ from within the PR.
 
 - `.github/workflows/openmw-ie.yml` workflow_dispatch only,
   OPENMW_REV f5641620fc052991563a42dc4b79923d0ebf1097,
-  PATCH_SHA256 e8a2f846fbcbc2348aa5e38f0700ca858310065c918c59caa7ff1273b834f572,
+  PATCH_SHA256 b869d7b9151fccbdcffe337a472d196b492d46f5ea16a5db3daa008aaf240cff,
   BRIDGE_SHA256 9525e51779eb74b2fd03bcdc920f4b890a1db2ca70d4cd444bbd57c28f073839.
 - `ci-kit/ie-drag-paperdoll-clean.patch` = combined pristine->rev175
-  superset stale-click patch (27 files, e8a2f846fbcbc2348aa5e38f0700ca858310065c918c59caa7ff1273b834f572).
+  superset stale-click patch (27 files, b869d7b9151fccbdcffe337a472d196b492d46f5ea16a5db3daa008aaf240cff).
   Filename kept: workflow picks patch by this basename+pin.
   Byte-equal to engine/engine-patch/ie-engine-conclusive.patch.
 - `ci-kit/drag-bridge.lua` unchanged 9525e517.

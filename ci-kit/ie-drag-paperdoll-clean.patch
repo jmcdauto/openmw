@@ -3731,7 +3731,7 @@ index 5553d63..8b2f7b7 100644
 +
  }
 diff --git a/apps/openmw/mwgui/inventorywindow.hpp b/apps/openmw/mwgui/inventorywindow.hpp
-index c4c9ce2..b74e7d2 100644
+index c4c9ce2..f456ce4 100644
 --- a/apps/openmw/mwgui/inventorywindow.hpp
 +++ b/apps/openmw/mwgui/inventorywindow.hpp
 @@ -10,13 +10,26 @@
@@ -4007,8 +4007,8 @@ index c4c9ce2..b74e7d2 100644
 +        // Borrow generation (PR2 defect 5): monotonic, namespaced by the
 +        // session id; intentionally NOT reset on session exit so stale
 +        // borrow tokens stay rejected for their whole presentation lifetime.
-+        std::uint64_t mLuaBorrowGeneration = 0;
-+        std::uint64_t mBarterSessionId = 0;
++        // (mLuaBorrowGeneration and mBarterSessionId are declared once above
++        // in the borrow-machinery block; NOT re-declared here.)
 +        void invalidateLuaInventoryCapture();
 +        void refreshLuaClickContext();
 +        void enqueueLuaInventoryClick(LuaInventoryClick click);

@@ -778,7 +778,7 @@ diff --git a/apps/openmw/mwgui/draganddrop.cpp b/apps/openmw/mwgui/draganddrop.c
          // since mSourceView doesn't get updated in drag()
          MWBase::Environment::get().getWindowManager()->getInventoryWindow()->updateItemView();
  
-@@ -184,8 +352,1042 @@
+@@ -184,8 +352,1039 @@
              MyGUI::Gui::getInstance().destroyWidget(mDraggedWidget);
              mDraggedWidget = nullptr;
          }
@@ -957,10 +957,7 @@ diff --git a/apps/openmw/mwgui/draganddrop.cpp b/apps/openmw/mwgui/draganddrop.c
 +        info.mSourceObject = mOriginalSourceObject;
 +        info.mSourceKind = mOriginalSourceKind;
 +        info.mStartedByLua = mStartedByLua;
-+        // A Lua starter alone receives its generation from startDrag. Only
-+        // vanilla-started drags expose one here for IE click-place checks.
-+        if (!mStartedByLua)
-+            info.mGeneration = mGeneration;
++        // Generation is exposed only by the token-gated UI accessors.
 +        info.mBound = (mItem.mFlags & ItemStack::Flag_Bound) != 0;
 +        return info;
 +    }
@@ -1884,7 +1881,7 @@ diff --git a/apps/openmw/mwgui/draganddrop.hpp b/apps/openmw/mwgui/draganddrop.h
 +            bool mActive = false;
 +            MWWorld::Ptr mItem;
 +            std::size_t mCount = 0;
-+            std::uint64_t mGeneration = 0; // zero for Lua-started drags
++            std::uint64_t mGeneration = 0; // always zero; token-gated accessor only
 +            MWWorld::Ptr mSourceObject;
 +            std::string mSourceKind;
 +            bool mStartedByLua = false;
@@ -2083,7 +2080,7 @@ diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventory
 @@ -205,5 +237,18 @@
      void InventoryWindow::clear()
      {
-+        invalidateLuaClickQueue();
++        invalidateLuaInventoryCapture();
 +        // Release our texture reference; Lua-held resources share ownership
 +        // and keep the (now frozen) texture alive, never dangling.
 +        if (mAvatarImage)
@@ -2103,7 +2100,7 @@ diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventory
      void InventoryWindow::setGuiMode(GuiMode mode)
      {
 +        if (mGuiMode != mode)
-+            invalidateLuaClickQueue();
++            invalidateLuaInventoryCapture();
          if (Settings::gui().mControllerMenus && mGuiMode == mode && isVisible())
              return;
 @@ -292,6 +339,8 @@
@@ -2310,38 +2307,73 @@ diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventory
      {
 +        refreshLuaClickContext();
          updateEncumbranceBar();
-@@ -792,12 +968,143 @@
+@@ -792,12 +968,198 @@
  
      void InventoryWindow::setTrading(bool trading)
      {
 +        if (trading != mTrading)
 +        {
-+            invalidateLuaClickQueue();
++            invalidateLuaInventoryCapture();
 +        }
 +        if (trading && !mTrading)
 +            mLuaBorrowGeneration = 0; // new barter session
          mTrading = trading;
 +        if (!trading)
 +        {
-+            invalidateLuaClickQueue(); // no stale sell clicks across barter exit
++            invalidateLuaInventoryCapture(); // no stale sell clicks across barter exit
 +            clearLuaBorrow(); // leaked borrow must never hide outside barter
 +            mLuaBorrowGeneration = 0;
 +        }
 +        refreshLuaClickContext();
 +    }
 +
-+    void InventoryWindow::setLuaInventoryCapture(bool enabled, LuaClickOwner owner)
++    bool InventoryWindow::registerLuaInventoryCapture(LuaClickOwner owner, std::uint64_t& token)
 +    {
 +        refreshLuaClickContext();
-+        if (!enabled || enabled != mLuaCapture || owner != mLuaClickOwner)
-+            invalidateLuaClickQueue();
-+        mLuaCapture = enabled;
-+        if (enabled)
-+            mLuaClickOwner = owner;
-+        if (!enabled)
-+        {
-+            clearLuaBorrow();
-+        }
++        token = 0;
++        if (mLuaCaptureToken != 0 || mNextLuaCaptureToken >= 9007199254740991ULL)
++            return false;
++        token = ++mNextLuaCaptureToken;
++        mLuaCaptureToken = token;
++        mLuaClickOwner = owner;
++        mLuaCapture = true;
++        mLuaClickQueue.clear();
++        mLuaClickOverflowed = false;
++        ++mLuaClickContextGeneration;
++        return true;
++    }
++
++    bool InventoryWindow::releaseLuaInventoryCapture(std::uint64_t token, LuaClickOwner owner)
++    {
++        refreshLuaClickContext();
++        if (token == 0 || token != mLuaCaptureToken || owner != mLuaClickOwner)
++            return false;
++        invalidateLuaInventoryCapture();
++        clearLuaBorrow();
++        return true;
++    }
++
++    bool InventoryWindow::ownsLuaInventoryCapture(std::uint64_t token)
++    {
++        refreshLuaClickContext();
++        return token != 0 && token == mLuaCaptureToken;
++    }
++
++    std::uint64_t InventoryWindow::getLuaDragGenerationForCapture(std::uint64_t token)
++    {
++        if (!ownsLuaInventoryCapture(token) || !mDragAndDrop->mIsOnDragAndDrop
++            || mDragAndDrop->isStartedByLua())
++            return 0;
++        return mDragAndDrop->getGeneration();
++    }
++
++    bool InventoryWindow::validateLuaDragGeneration(std::uint64_t generation, std::uint64_t token)
++    {
++        if (generation == 0 || !mDragAndDrop->mIsOnDragAndDrop)
++            return false;
++        if (mDragAndDrop->isStartedByLua())
++            return generation == mDragAndDrop->getGeneration();
++        return getLuaDragGenerationForCapture(token) == generation;
 +    }
 +
 +    void InventoryWindow::clearLuaBorrow()
@@ -2362,9 +2394,12 @@ diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventory
 +            mItemView->update();
 +    }
 +
-+    void InventoryWindow::invalidateLuaClickQueue()
++    void InventoryWindow::invalidateLuaInventoryCapture()
 +    {
++        mLuaCaptureToken = 0;
++        mLuaCapture = false;
 +        mLuaClickQueue.clear();
++        mLuaClickOverflowed = false;
 +        ++mLuaClickContextGeneration;
 +    }
 +
@@ -2381,7 +2416,7 @@ diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventory
 +        else if (mode != mLuaClickContextMode || container != mLuaClickContextContainer
 +            || companion != mLuaClickContextCompanion || merchant != mLuaClickContextMerchant
 +            || mTrading != mLuaClickContextTrading)
-+            invalidateLuaClickQueue();
++            invalidateLuaInventoryCapture();
 +        mLuaClickContextMode = mode;
 +        mLuaClickContextContainer = container;
 +        mLuaClickContextCompanion = companion;
@@ -2392,9 +2427,15 @@ diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventory
 +    void InventoryWindow::enqueueLuaInventoryClick(LuaInventoryClick click)
 +    {
 +        refreshLuaClickContext();
++        if (mLuaCaptureToken == 0)
++            return;
 +        if (mLuaClickQueue.size() >= 32)
-+            mLuaClickQueue.erase(mLuaClickQueue.begin());
++        {
++            mLuaClickOverflowed = true;
++            return;
++        }
 +        click.mOwner = mLuaClickOwner;
++        click.mCaptureToken = mLuaCaptureToken;
 +        click.mContextGeneration = mLuaClickContextGeneration;
 +        click.mMode = mGuiMode;
 +        click.mTarget = click.mAction == "sell" ? mLuaClickContextMerchant
@@ -2405,21 +2446,31 @@ diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventory
 +        mLuaClickQueue.push_back(std::move(click));
 +    }
 +
-+    InventoryWindow::LuaInventoryClick InventoryWindow::pollLuaInventoryClick(LuaClickOwner owner)
++    InventoryWindow::LuaInventoryClick InventoryWindow::pollLuaInventoryClick(
++        std::uint64_t token, LuaClickOwner owner)
 +    {
 +        refreshLuaClickContext();
++        LuaInventoryClick result;
++        if (token == 0 || token != mLuaCaptureToken || owner != mLuaClickOwner)
++            return result;
++        result.mOverflowed = mLuaClickOverflowed;
++        mLuaClickOverflowed = false;
 +        while (!mLuaClickQueue.empty())
 +        {
 +            const LuaInventoryClick& pending = mLuaClickQueue.front();
-+            if (pending.mContextGeneration != mLuaClickContextGeneration || pending.mOwner != mLuaClickOwner
++            if (pending.mCaptureToken != token || pending.mContextGeneration != mLuaClickContextGeneration
++                || pending.mOwner != mLuaClickOwner
 +                || pending.mMode != mGuiMode || pending.mExpiresAt <= std::chrono::steady_clock::now()
-+                || !mLuaCapture || pending.mTarget.isEmpty())
++                || pending.mTarget.isEmpty())
 +            {
 +                mLuaClickQueue.erase(mLuaClickQueue.begin());
 +                continue;
 +            }
 +            if (pending.mOwner != owner)
-+                return LuaInventoryClick{};
++            {
++                mLuaClickQueue.erase(mLuaClickQueue.begin());
++                continue;
++            }
 +            const GuiMode mode = MWBase::Environment::get().getWindowManager()->getMode();
 +            TradeWindow* trade = MWBase::Environment::get().getWindowManager()->getTradeWindow();
 +            const MWWorld::Ptr currentTarget = pending.mAction == "sell"
@@ -2439,9 +2490,10 @@ diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventory
 +            }
 +            LuaInventoryClick click = std::move(mLuaClickQueue.front());
 +            mLuaClickQueue.erase(mLuaClickQueue.begin());
++            click.mOverflowed = result.mOverflowed;
 +            return click;
 +        }
-+        return LuaInventoryClick{};
++        return result;
      }
  
      void InventoryWindow::dirtyPreview()
@@ -2454,7 +2506,7 @@ diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventory
  
          updateArmorRating();
      }
-@@ -873,7 +1180,7 @@
+@@ -873,7 +1235,7 @@
              throw std::runtime_error("Added item not found");
  
          if (mDragAndDrop->mIsOnDragAndDrop)
@@ -2463,7 +2515,7 @@ diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventory
  
          if (MyGUI::InputManager::getInstance().isAltPressed())
          {
-@@ -883,7 +1190,7 @@
+@@ -883,7 +1245,7 @@
          }
          else
          {
@@ -2472,7 +2524,7 @@ diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventory
          }
  
          MWBase::Environment::get().getWindowManager()->updateSpellWindow();
-@@ -952,6 +1259,8 @@
+@@ -952,6 +1314,8 @@
      void InventoryWindow::rebuildAvatar()
      {
          mPreview->rebuild();
@@ -2481,7 +2533,7 @@ diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventory
      }
  
      void InventoryWindow::onInventoryUpdate(const MWWorld::Ptr& ptr)
-@@ -1126,4 +1435,1116 @@
+@@ -1126,4 +1490,1116 @@
          mItemView->setActiveControllerWindow(active);
          WindowBase::setActiveControllerWindow(active);
      }
@@ -3626,7 +3678,7 @@ diff --git a/apps/openmw/mwgui/inventorywindow.hpp b/apps/openmw/mwgui/inventory
  }
  
  namespace MWGui
-@@ -44,11 +57,164 @@
+@@ -44,11 +57,170 @@
          /// start trading, disables item drag&drop
          void setTrading(bool trading);
  
@@ -3650,13 +3702,19 @@ diff --git a/apps/openmw/mwgui/inventorywindow.hpp b/apps/openmw/mwgui/inventory
 +            std::size_t mCount = 0;
 +            bool mEquipped = false;
 +            std::uint64_t mGeneration = 0;
++            std::uint64_t mCaptureToken = 0;
 +            std::uint64_t mContextGeneration = 0;
 +            GuiMode mMode = GM_None;
 +            LuaClickOwner mOwner = LuaClickOwner::PollApi;
 +            std::chrono::steady_clock::time_point mExpiresAt{};
++            bool mOverflowed = false;
 +        };
-+        void setLuaInventoryCapture(bool enabled, LuaClickOwner owner = LuaClickOwner::PollApi);
-+        LuaInventoryClick pollLuaInventoryClick(LuaClickOwner owner = LuaClickOwner::PollApi);
++        bool registerLuaInventoryCapture(LuaClickOwner owner, std::uint64_t& token);
++        bool releaseLuaInventoryCapture(std::uint64_t token, LuaClickOwner owner);
++        bool ownsLuaInventoryCapture(std::uint64_t token);
++        std::uint64_t getLuaDragGenerationForCapture(std::uint64_t token);
++        bool validateLuaDragGeneration(std::uint64_t generation, std::uint64_t token);
++        LuaInventoryClick pollLuaInventoryClick(std::uint64_t token, LuaClickOwner owner);
 +
 +        // Lua barter borrow (view-only hide/unhide, exact Ptr, soul/charge
 +        // identity untouched). Capture + trading required; generation is
@@ -3791,7 +3849,7 @@ diff --git a/apps/openmw/mwgui/inventorywindow.hpp b/apps/openmw/mwgui/inventory
  
          void rebuildAvatar();
  
-@@ -113,11 +279,49 @@
+@@ -113,11 +285,52 @@
          int mLastXSize;
          int mLastYSize;
  
@@ -3830,19 +3888,22 @@ diff --git a/apps/openmw/mwgui/inventorywindow.hpp b/apps/openmw/mwgui/inventory
 +        std::uint64_t mLuaClickGeneration = 0;
 +        std::uint64_t mLuaClickContextGeneration = 0;
 +        LuaClickOwner mLuaClickOwner = LuaClickOwner::PollApi;
++        std::uint64_t mLuaCaptureToken = 0;
++        std::uint64_t mNextLuaCaptureToken = 0;
++        bool mLuaClickOverflowed = false;
 +        bool mLuaClickContextInitialized = false;
 +        GuiMode mLuaClickContextMode = GM_None;
 +        MWWorld::Ptr mLuaClickContextContainer;
 +        MWWorld::Ptr mLuaClickContextCompanion;
 +        MWWorld::Ptr mLuaClickContextMerchant;
 +        bool mLuaClickContextTrading = false;
-+        void invalidateLuaClickQueue();
++        void invalidateLuaInventoryCapture();
 +        void refreshLuaClickContext();
 +        void enqueueLuaInventoryClick(LuaInventoryClick click);
  
          void toggleMaximized();
  
-@@ -146,6 +350,9 @@
+@@ -146,6 +359,9 @@
          void onFilterChanged(MyGUI::Widget* sender);
          void onNameFilterChanged(MyGUI::EditBox* sender);
          void onAvatarClicked(MyGUI::Widget* sender);
@@ -5113,15 +5174,15 @@ diff --git a/apps/openmw/mwlua/uibindings.cpp b/apps/openmw/mwlua/uibindings.cpp
          api["setCursorVisible"] = [luaManager = context.mLuaManager](bool visible) {
              luaManager->addAction(
                  [visible] { MWBase::Environment::get().getWindowManager()->setCursorVisible(visible); });
-@@ -473,6 +1046,2190 @@
+@@ -473,6 +1046,2331 @@
          // TODO
          // api["_showMouseCursor"] = [](bool) {};
  
 +
 +        // Drag bridge + character preview (player context only; menu gets refused results).
-+        // A Lua starter receives its private generation only from startDrag;
-+        // getDraggedItem exposes generations only for vanilla-started drags.
-+        // finish() bumps the generation so stale caller-held values fail.
++        // Lua starters receive their generation from startDrag. Vanilla
++        // generations are available only to the current capture-token holder.
++        // getLuaDragInfo itself never returns a generation.
 +        auto dragResult = [](sol::this_state thisState, const MWGui::DragAndDrop::LuaDragResult& r) {
 +            sol::table res(thisState, sol::create);
 +            res["ok"] = r.mOk;
@@ -5136,10 +5197,27 @@ diff --git a/apps/openmw/mwlua/uibindings.cpp b/apps/openmw/mwlua/uibindings.cpp
 +            return g.has_value() && std::isfinite(*g) && *g >= 1 && *g <= 9007199254740991.0
 +                && *g == std::floor(*g);
 +        };
++        auto validCaptureToken = [](const sol::optional<double>& token) {
++            return token.has_value() && std::isfinite(*token) && *token >= 1
++                && *token <= 9007199254740991.0 && *token == std::floor(*token);
++        };
++        auto authorizeDragGeneration = [windowManager, validGeneration, validCaptureToken](
++                                           MWGui::DragAndDrop* drag,
++                                           const sol::optional<double>& generation,
++                                           const sol::optional<double>& token) {
++            if (!drag || !validGeneration(generation) || !windowManager->getInventoryWindow())
++                return false;
++            const std::uint64_t captureToken = validCaptureToken(token)
++                ? static_cast<std::uint64_t>(*token)
++                : 0;
++            return windowManager->getInventoryWindow()->validateLuaDragGeneration(
++                static_cast<std::uint64_t>(*generation), captureToken);
++        };
 +        auto validInt = [](const sol::optional<double>& v, double lo, double hi) {
 +            return v.has_value() && std::isfinite(*v) && *v >= lo && *v <= hi && *v == std::floor(*v);
 +        };
-+        api["getDraggedItem"] = [windowManager, menu](sol::this_state thisState) {
++        api["getDraggedItem"] = [windowManager, menu, validCaptureToken](
++                                    sol::this_state thisState, sol::optional<double> token) {
 +            sol::table res(thisState, sol::create);
 +            MWGui::DragAndDrop* drag = menu ? nullptr : windowManager->getDragAndDrop();
 +            if (!drag)
@@ -5153,7 +5231,13 @@ diff --git a/apps/openmw/mwlua/uibindings.cpp b/apps/openmw/mwlua/uibindings.cpp
 +            {
 +                res["item"] = LObject(info.mItem);
 +                res["count"] = static_cast<double>(info.mCount);
-+                res["generation"] = static_cast<double>(info.mGeneration);
++                const std::uint64_t captureToken = validCaptureToken(token)
++                    ? static_cast<std::uint64_t>(*token)
++                    : 0;
++                const std::uint64_t generation = windowManager->getInventoryWindow()
++                    ? windowManager->getInventoryWindow()->getLuaDragGenerationForCapture(captureToken)
++                    : 0;
++                res["generation"] = static_cast<double>(generation);
 +                if (!info.mSourceObject.isEmpty())
 +                    res["source"] = LObject(info.mSourceObject);
 +                res["sourceKind"] = info.mSourceKind;
@@ -5184,7 +5268,7 @@ diff --git a/apps/openmw/mwlua/uibindings.cpp b/apps/openmw/mwlua/uibindings.cpp
 +                return dragResult(thisState, { false, "exception", 0, 0 });
 +            }
 +        };
-+        api["completeDrag"] = [windowManager, menu, dragResult, validGeneration](
++        api["completeDrag"] = [windowManager, menu, dragResult, authorizeDragGeneration](
 +                                  sol::this_state thisState, sol::table options) {
 +            MWGui::DragAndDrop* drag = menu ? nullptr : windowManager->getDragAndDrop();
 +            if (!drag)
@@ -5193,9 +5277,10 @@ diff --git a/apps/openmw/mwlua/uibindings.cpp b/apps/openmw/mwlua/uibindings.cpp
 +            try
 +            {
 +                auto generation = options.get<sol::optional<double>>("generation");
++                auto captureToken = options.get<sol::optional<double>>("captureToken");
 +                auto target = options.get<sol::optional<LObject>>("target");
 +                auto claimed = options.get<sol::optional<bool>>("claimedByLua");
-+                if (!validGeneration(generation))
++                if (!authorizeDragGeneration(drag, generation, captureToken))
 +                    return dragResult(thisState, { false, "stale-generation", 0, 0 });
 +                callerGeneration = static_cast<std::uint64_t>(*generation);
 +                return dragResult(thisState,
@@ -5208,7 +5293,7 @@ diff --git a/apps/openmw/mwlua/uibindings.cpp b/apps/openmw/mwlua/uibindings.cpp
 +                return dragResult(thisState, { false, "exception", callerGeneration, 0 });
 +            }
 +        };
-+        api["cancelDrag"] = [windowManager, menu, dragResult, validGeneration](
++        api["cancelDrag"] = [windowManager, menu, dragResult, authorizeDragGeneration](
 +                                sol::this_state thisState, sol::table options) {
 +            MWGui::DragAndDrop* drag = menu ? nullptr : windowManager->getDragAndDrop();
 +            if (!drag)
@@ -5217,7 +5302,8 @@ diff --git a/apps/openmw/mwlua/uibindings.cpp b/apps/openmw/mwlua/uibindings.cpp
 +            try
 +            {
 +                auto generation = options.get<sol::optional<double>>("generation");
-+                if (!validGeneration(generation))
++                auto captureToken = options.get<sol::optional<double>>("captureToken");
++                if (!authorizeDragGeneration(drag, generation, captureToken))
 +                    return dragResult(thisState, { false, "stale-generation", 0, 0 });
 +                callerGeneration = static_cast<std::uint64_t>(*generation);
 +                return dragResult(thisState, drag->cancelDragFromLua(callerGeneration));
@@ -5236,7 +5322,8 @@ diff --git a/apps/openmw/mwlua/uibindings.cpp b/apps/openmw/mwlua/uibindings.cpp
 +            res["maxCount"] = static_cast<double>(r.mMaxCount);
 +            return res;
 +        };
-+        api["checkDragComplete"] = [windowManager, menu, checkResult, validGeneration](
++        api["checkDragComplete"] = [windowManager, menu, checkResult, validGeneration,
++                                      authorizeDragGeneration](
 +                                       sol::this_state thisState, sol::table options) {
 +            MWGui::DragAndDrop* drag = menu ? nullptr : windowManager->getDragAndDrop();
 +            if (!drag)
@@ -5244,9 +5331,12 @@ diff --git a/apps/openmw/mwlua/uibindings.cpp b/apps/openmw/mwlua/uibindings.cpp
 +            try
 +            {
 +                auto generation = options.get<sol::optional<double>>("generation");
++                auto captureToken = options.get<sol::optional<double>>("captureToken");
 +                auto target = options.get<sol::optional<LObject>>("target");
 +                if (!validGeneration(generation) || !target.has_value())
 +                    return checkResult(thisState, { false, "invalid-args", 0, 0, 0 });
++                if (!authorizeDragGeneration(drag, generation, captureToken))
++                    return checkResult(thisState, { false, "stale-generation", 0, 0, 0 });
 +                return checkResult(thisState,
 +                    drag->checkDragCompleteFromLua(static_cast<std::uint64_t>(*generation), target->ptr()));
 +            }
@@ -5380,20 +5470,9 @@ diff --git a/apps/openmw/mwlua/uibindings.cpp b/apps/openmw/mwlua/uibindings.cpp
 +        // container/companion Alt-transfer clicks in the vanilla inventory
 +        // queue for Lua instead of engine borrow/ItemTransfer-to-world.
 +        // Feature-detect both functions; absent = rev169 fallback.
-+        api["setVanillaInventoryCapture"] = [windowManager, menu](bool enabled) {
-+            if (menu || !windowManager->getInventoryWindow())
-+                return false;
-+            try
-+            {
-+                windowManager->getInventoryWindow()->setLuaInventoryCapture(enabled);
-+                return true;
-+            }
-+            catch (...)
-+            {
-+                return false;
-+            }
-+        };
-+        api["pollVanillaInventoryClick"] = [windowManager, menu](sol::this_state thisState) {
++        api["setVanillaInventoryCapture"] = [windowManager, menu, validCaptureToken](
++                                                sol::this_state thisState, bool enabled,
++                                                sol::optional<double> token) {
 +            sol::table res(thisState, sol::create);
 +            if (menu || !windowManager->getInventoryWindow())
 +            {
@@ -5401,10 +5480,58 @@ diff --git a/apps/openmw/mwlua/uibindings.cpp b/apps/openmw/mwlua/uibindings.cpp
 +                res["reason"] = "menu-context";
 +                return res;
 +            }
++            if (enabled)
++            {
++                if (token.has_value())
++                {
++                    res["ok"] = false;
++                    res["reason"] = "invalid-args";
++                    return res;
++                }
++                std::uint64_t issued = 0;
++                const bool ok = windowManager->getInventoryWindow()->registerLuaInventoryCapture(
++                    MWGui::InventoryWindow::LuaClickOwner::PollApi, issued);
++                res["ok"] = ok;
++                res["reason"] = ok ? "" : "capture-owned";
++                if (ok)
++                    res["token"] = static_cast<double>(issued);
++                return res;
++            }
++            if (!validCaptureToken(token))
++            {
++                res["ok"] = false;
++                res["reason"] = "invalid-capture-token";
++                return res;
++            }
++            const bool released = windowManager->getInventoryWindow()->releaseLuaInventoryCapture(
++                static_cast<std::uint64_t>(*token), MWGui::InventoryWindow::LuaClickOwner::PollApi);
++            res["ok"] = released;
++            res["reason"] = released ? "" : "invalid-capture-token";
++            return res;
++        };
++        api["pollVanillaInventoryClick"] = [windowManager, menu, validCaptureToken](
++                                                sol::this_state thisState,
++                                                sol::optional<double> token) {
++            sol::table res(thisState, sol::create);
++            if (menu || !windowManager->getInventoryWindow())
++            {
++                res["ok"] = false;
++                res["reason"] = "menu-context";
++                return res;
++            }
++            if (!validCaptureToken(token))
++            {
++                res["ok"] = false;
++                res["reason"] = "invalid-capture-token";
++                res["overflow"] = false;
++                return res;
++            }
 +            try
 +            {
-+                const auto click = windowManager->getInventoryWindow()->pollLuaInventoryClick();
++                const auto click = windowManager->getInventoryWindow()->pollLuaInventoryClick(
++                    static_cast<std::uint64_t>(*token), MWGui::InventoryWindow::LuaClickOwner::PollApi);
 +                res["ok"] = click.mOk;
++                res["overflow"] = click.mOverflowed;
 +                if (click.mOk)
 +                {
 +                    res["action"] = click.mAction;
@@ -5413,7 +5540,7 @@ diff --git a/apps/openmw/mwlua/uibindings.cpp b/apps/openmw/mwlua/uibindings.cpp
 +                    res["equipped"] = click.mEquipped;
 +                    res["generation"] = static_cast<double>(click.mGeneration);
 +                }
-+                else
++                else if (!click.mOverflowed)
 +                    res["reason"] = "empty";
 +                return res;
 +            }
@@ -6481,15 +6608,21 @@ diff --git a/apps/openmw/mwlua/uibindings.cpp b/apps/openmw/mwlua/uibindings.cpp
 +                    return out;
 +                });
 +        };
-+        api["getDrag"] = [windowManager, menu](sol::this_state thisState) -> sol::object {
++        api["getDrag"] = [windowManager, menu, validCaptureToken](
++                             sol::this_state thisState, sol::optional<double> token) -> sol::object {
 +            if (menu || !windowManager->getDragAndDrop())
 +                return sol::nil;
 +            const auto info = windowManager->getDragAndDrop()->getLuaDragInfo();
 +            if (!info.mActive)
 +                return sol::nil;
 +            sol::table res(thisState, sol::create);
-+            if (info.mGeneration != 0)
-+                res["dragId"] = static_cast<double>(info.mGeneration);
++            const std::uint64_t captureToken = validCaptureToken(token)
++                ? static_cast<std::uint64_t>(*token)
++                : 0;
++            const std::uint64_t generation = windowManager->getInventoryWindow()
++                ? windowManager->getInventoryWindow()->getLuaDragGenerationForCapture(captureToken)
++                : 0;
++            res["dragId"] = static_cast<double>(generation);
 +            res["item"] = LObject(info.mItem);
 +            res["count"] = static_cast<double>(info.mCount);
 +            if (!info.mSourceObject.isEmpty())
@@ -6498,7 +6631,9 @@ diff --git a/apps/openmw/mwlua/uibindings.cpp b/apps/openmw/mwlua/uibindings.cpp
 +            res["bound"] = info.mBound;
 +            return res;
 +        };
-+        api["checkDrop"] = [windowManager, menu, checkResult](sol::this_state thisState, sol::table target) {
++        api["checkDrop"] = [windowManager, menu, checkResult, validGeneration,
++                            validCaptureToken, authorizeDragGeneration](
++                               sol::this_state thisState, sol::table target) {
 +            sol::table res(thisState, sol::create);
 +            res["ok"] = false;
 +            res["crime"] = false;
@@ -6516,21 +6651,34 @@ diff --git a/apps/openmw/mwlua/uibindings.cpp b/apps/openmw/mwlua/uibindings.cpp
 +                res["reason"] = "not-dragging";
 +                return res;
 +            }
-+            if (info.mGeneration != 0)
-+                res["dragId"] = static_cast<double>(info.mGeneration);
 +            res["count"] = static_cast<double>(info.mCount);
 +            if (*kind == "holder")
 +            {
-+                if (info.mGeneration == 0)
++                auto captureToken = target.get<sol::optional<double>>("captureToken");
++                auto generation = target.get<sol::optional<double>>("generation");
++                if (!info.mStartedByLua)
 +                {
-+                    res["reason"] = "starter-generation-required";
++                    const std::uint64_t token = validCaptureToken(captureToken)
++                        ? static_cast<std::uint64_t>(*captureToken)
++                        : 0;
++                    const std::uint64_t visible = windowManager->getInventoryWindow()
++                        ? windowManager->getInventoryWindow()->getLuaDragGenerationForCapture(token)
++                        : 0;
++                    if (visible != 0)
++                        generation = static_cast<double>(visible);
++                }
++                if (!authorizeDragGeneration(windowManager->getDragAndDrop(), generation, captureToken))
++                {
++                    res["reason"] = "stale-generation";
 +                    return res;
 +                }
++                const std::uint64_t dragGeneration = static_cast<std::uint64_t>(*generation);
++                res["dragId"] = static_cast<double>(dragGeneration);
 +                auto holder = target.get<sol::optional<LObject>>("holder");
 +                if (!holder.has_value())
 +                    throw std::logic_error("checkDrop: holder expected");
 +                const auto check = windowManager->getDragAndDrop()->checkDragCompleteFromLua(
-+                    info.mGeneration, holder->ptr());
++                    dragGeneration, holder->ptr());
 +                res = checkResult(thisState, check);
 +                res["dragId"] = static_cast<double>(check.mGeneration);
 +                res["crime"] = check.mCrime;
@@ -6573,9 +6721,11 @@ diff --git a/apps/openmw/mwlua/uibindings.cpp b/apps/openmw/mwlua/uibindings.cpp
 +                        fromPtr, itemPtr, static_cast<std::size_t>(n), allowEq));
 +                });
 +        };
-+        api["completeDragQueued"] = [windowManager, menu, queueRequest, dragQueuedResult, validId](
++        api["completeDragQueued"] = [windowManager, menu, queueRequest, dragQueuedResult, validId,
++                                      validCaptureToken](
 +                                        double dragId, sol::table target,
-+                                        sol::optional<sol::object> callback) {
++                                        sol::optional<sol::object> callback,
++                                        sol::optional<double> captureToken) {
 +            if (menu || !validId(dragId))
 +                throw std::logic_error("completeDrag: player context and valid dragId expected");
 +            const auto kind = target.get<sol::optional<std::string>>("kind");
@@ -6591,10 +6741,18 @@ diff --git a/apps/openmw/mwlua/uibindings.cpp b/apps/openmw/mwlua/uibindings.cpp
 +            }
 +            const std::string kindCopy = *kind;
 +            return queueRequest(callback.value_or(sol::object()),
-+                [windowManager, dragId, holder, kindCopy, dragQueuedResult]() {
++                [windowManager, dragId, holder, kindCopy, captureToken, validCaptureToken,
++                    dragQueuedResult]() {
 +                    MWGui::DragAndDrop* drag = windowManager->getDragAndDrop();
 +                    if (!drag)
 +                        return QueuedState::Result{ true, false, "mode", 0, 0, -1 };
++                    const std::uint64_t token = validCaptureToken(captureToken)
++                        ? static_cast<std::uint64_t>(*captureToken)
++                        : 0;
++                    if (!windowManager->getInventoryWindow()
++                        || !windowManager->getInventoryWindow()->validateLuaDragGeneration(
++                            static_cast<std::uint64_t>(dragId), token))
++                        return QueuedState::Result{ true, false, "stale-generation", 0, 0, -1 };
 +                    if (kindCopy != "holder")
 +                        return dragQueuedResult(drag->completeDragUseWorldFromLua(
 +                            static_cast<std::uint64_t>(dragId), kindCopy == "world"));
@@ -6602,15 +6760,24 @@ diff --git a/apps/openmw/mwlua/uibindings.cpp b/apps/openmw/mwlua/uibindings.cpp
 +                        static_cast<std::uint64_t>(dragId), holder, false));
 +                });
 +        };
-+        api["cancelDragQueued"] = [windowManager, menu, queueRequest, dragQueuedResult, validId](
-+                                      double dragId, sol::optional<sol::object> callback) {
++        api["cancelDragQueued"] = [windowManager, menu, queueRequest, dragQueuedResult, validId,
++                                    validCaptureToken](
++                                      double dragId, sol::optional<sol::object> callback,
++                                      sol::optional<double> captureToken) {
 +            if (menu || !validId(dragId))
 +                throw std::logic_error("cancelDrag: player context and valid dragId expected");
 +            return queueRequest(callback.value_or(sol::object()),
-+                [windowManager, dragId, dragQueuedResult]() {
++                [windowManager, dragId, captureToken, validCaptureToken, dragQueuedResult]() {
 +                    MWGui::DragAndDrop* drag = windowManager->getDragAndDrop();
 +                    if (!drag)
 +                        return QueuedState::Result{ true, false, "mode", 0, 0, -1 };
++                    const std::uint64_t token = validCaptureToken(captureToken)
++                        ? static_cast<std::uint64_t>(*captureToken)
++                        : 0;
++                    if (!windowManager->getInventoryWindow()
++                        || !windowManager->getInventoryWindow()->validateLuaDragGeneration(
++                            static_cast<std::uint64_t>(dragId), token))
++                        return QueuedState::Result{ true, false, "stale-generation", 0, 0, -1 };
 +                    return dragQueuedResult(
 +                        drag->cancelDragFromLua(static_cast<std::uint64_t>(dragId)));
 +                });
@@ -6895,19 +7062,41 @@ diff --git a/apps/openmw/mwlua/uibindings.cpp b/apps/openmw/mwlua/uibindings.cpp
 +                },
 +                callback.value_or(sol::object()));
 +        };
-+        api["setItemClickCapture"] = [windowManager, menu, queued](sol::optional<sol::table> options) {
++        api["setItemClickCapture"] = [windowManager, menu, queued, validCaptureToken](
++                                         sol::this_state thisState, sol::optional<sol::table> options,
++                                         sol::optional<double> token) {
++            sol::table res(thisState, sol::create);
 +            if (menu || !windowManager->getInventoryWindow())
-+                return false;
++            {
++                res["ok"] = false;
++                res["reason"] = "menu-context";
++                return res;
++            }
 +            if (!options.has_value())
 +            {
++                if (!validCaptureToken(token))
++                {
++                    res["ok"] = false;
++                    res["reason"] = "invalid-capture-token";
++                    return res;
++                }
++                const bool released = windowManager->getInventoryWindow()->releaseLuaInventoryCapture(
++                    static_cast<std::uint64_t>(*token), MWGui::InventoryWindow::LuaClickOwner::EventPoller);
++                res["ok"] = released;
++                res["reason"] = released ? "" : "invalid-capture-token";
++                if (released)
 +                {
 +                    std::lock_guard<std::mutex> lock(queued->mMutex);
 +                    queued->mClickCapture = false;
 +                    queued->mClickWindows.clear();
 +                }
-+                windowManager->getInventoryWindow()->setLuaInventoryCapture(
-+                    false, MWGui::InventoryWindow::LuaClickOwner::EventPoller);
-+                return true;
++                return res;
++            }
++            if (token.has_value())
++            {
++                res["ok"] = false;
++                res["reason"] = "invalid-args";
++                return res;
 +            }
 +            // Validate fully before mutating any state. Only Inventory
 +            // capture exists downstream; other windows refuse honestly
@@ -6921,19 +7110,24 @@ diff --git a/apps/openmw/mwlua/uibindings.cpp b/apps/openmw/mwlua/uibindings.cpp
 +                        throw std::logic_error("setItemClickCapture: only Inventory/Container/Companion/Trade supported");
 +                    windows.push_back(*name);
 +                }
++            std::uint64_t issued = 0;
++            const bool registered = windowManager->getInventoryWindow()->registerLuaInventoryCapture(
++                MWGui::InventoryWindow::LuaClickOwner::EventPoller, issued);
++            res["ok"] = registered;
++            res["reason"] = registered ? "" : "capture-owned";
++            if (registered)
 +            {
 +                std::lock_guard<std::mutex> lock(queued->mMutex);
 +                queued->mClickWindows = windows;
 +                queued->mClickCapture = true;
++                res["token"] = static_cast<double>(issued);
 +            }
-+            windowManager->getInventoryWindow()->setLuaInventoryCapture(
-+                true, MWGui::InventoryWindow::LuaClickOwner::EventPoller);
-+            return true;
++            return res;
 +        };
 +        // Coalesced change events: eventHandlers dispatch + pollEvents,
 +        // at most one of each name per frame/poll.
-+        api["pollEvents"] = [windowManager, menu, queued, vanillaGeneration](
-+                                sol::this_state thisState) {
++        api["pollEvents"] = [windowManager, menu, queued, vanillaGeneration, validCaptureToken](
++                                sol::this_state thisState, sol::optional<double> captureToken) {
 +            sol::table events(thisState, sol::create);
 +            if (menu)
 +                return events;
@@ -7004,11 +7198,19 @@ diff --git a/apps/openmw/mwlua/uibindings.cpp b/apps/openmw/mwlua/uibindings.cpp
 +                    std::lock_guard<std::mutex> lock(queued->mMutex);
 +                    capture = queued->mClickCapture;
 +                }
-+                if (capture && windowManager->getInventoryWindow())
++                if (capture && validCaptureToken(captureToken) && windowManager->getInventoryWindow())
 +                    for (int i = 0; i < 64; ++i)
 +                    {
 +                        const auto click = windowManager->getInventoryWindow()->pollLuaInventoryClick(
++                            static_cast<std::uint64_t>(*captureToken),
 +                            MWGui::InventoryWindow::LuaClickOwner::EventPoller);
++                        if (click.mOverflowed)
++                        {
++                            sol::table event = push("UiItemClickOverflow");
++                            event["overflow"] = true;
++                        }
++                        if (!click.mOk && !click.mOverflowed)
++                            break;
 +                        if (!click.mOk)
 +                            break;
 +                        sol::table event = push("UiItemClicked");
@@ -7650,19 +7852,21 @@ diff --git a/files/lua_api/openmw/ui.lua b/files/lua_api/openmw/ui.lua
  -- @return openmw.util#Vector2
  
  --- Set whether the mouse cursor is visible.
-@@ -387,6 +398,98 @@
+@@ -387,6 +398,107 @@
  -- @field openmw.util#Vector2 size Size of the resource in the texture. (0, 0) by default. 0 means the whole texture size is used.
  
  ---
 +-- Drag bridge (downstream API revision 169; feature-detect these functions).
-+-- getDraggedItem() -> {active, item, count, generation, source, sourceKind, startedByLua, bound}
++-- getDraggedItem(captureToken?) -> {active, item, count, generation, source, sourceKind, startedByLua, bound}
 +-- startDrag{object, item, count} -> {ok, reason, generation, count}; bound items
 +-- in a container/companion/corpse are refused before any crime hook/move.
-+-- completeDrag{generation, target} / cancelDrag{generation} (returns to the original source, even
-+-- after mode exit; Esc/mode-exit do the same). Generation is mandatory
++-- completeDrag{generation, target, captureToken?} / cancelDrag{generation,
++-- captureToken?} (returns to the original source, even after mode exit;
++-- Esc/mode-exit do the same). Generation is mandatory
 +-- caller-held capability: startDrag returns it only to its Lua starter;
-+-- getDraggedItem reports 0 for Lua-started drags and exposes it only for
-+-- vanilla-started drags (for click-place). finish() bumps it, so stale values cannot
++-- getDraggedItem always reports 0 for Lua-started drags; it reports a
++-- vanilla-started generation only to the current click-capture token holder.
++-- finish() bumps it, so stale values cannot
 +-- double-complete; failures echo the caller generation (start failures leak
 +-- no live generation). Use the returned count, it may be clamped on
 +-- revalidation. Commit revalidates player state, equipped state and source
@@ -7688,16 +7892,23 @@ diff --git a/files/lua_api/openmw/ui.lua b/files/lua_api/openmw/ui.lua
 +-- window queue for Lua instead of borrowing items in the engine trade
 +-- model or transferring to the world. Plain drag, equip/use and
 +-- Interface-mode Alt-drop are unchanged. Poll every frame while a
-+-- container/companion/barter menu is open; each click is returned
-+-- exactly once, FIFO, with a monotonic generation. Direct polling and
-+-- pollEvents have separate capture owners; changing owner, mode, target,
-+-- trading state, or disabling capture invalidates queued clicks. Entries
-+-- expire after 250 ms and the queue is capped at 32.
++-- container/companion/barter menu is open. Registration returns {ok,token};
++-- only one capture owner may register. The opaque, monotonically unique token
++-- is required by pollVanillaInventoryClick(token) and
++-- setVanillaInventoryCapture(false, token). setItemClickCapture(options)
++-- also returns {ok,token}; release with setItemClickCapture(nil, token) and
++-- poll with pollEvents(token). Wrong/stale tokens cannot poll or release.
++-- A mode/target/trading context change invalidates the token and queue.
++-- Clicks are FIFO, expire after 250 ms, and the 32-entry queue rejects new
++-- clicks on overflow; the next valid direct poll returns overflow=true, or
++-- pollEvents emits UiItemClickOverflow. Overflow is not inherited by a new owner.
 +-- @function [parent=#ui] setVanillaInventoryCapture
 +-- @param #boolean enabled
-+-- @return #boolean ok (false in menu context / no inventory window)
++-- @param #number token required when enabled=false
++-- @return #table {ok, token?, reason}
 +-- @function [parent=#ui] pollVanillaInventoryClick
-+-- @return #table {ok, reason, action="sell"|"transfer", item, count, equipped, generation}
++-- @param #number token current PollApi capture token
++-- @return #table {ok, reason, overflow, action="sell"|"transfer", item, count, equipped, generation}
 +-- @function [parent=#ui] getCharacterPreview
 +-- @param #table options {width, height}
 +-- @return #table {ok, reason, width, height, uvRight, uvTop, resource, texture}
@@ -7749,7 +7960,7 @@ diff --git a/files/lua_api/openmw/ui.lua b/files/lua_api/openmw/ui.lua
  -- Register a hardware cursor backed by a texture in the virtual filesystem. Use the result as a widget's `props.cursor`, or pass it to @{#(ui).setCursor} to override all widget cursors.
  -- Registering the same name again replaces the cursor in the current Lua context (MENU or PLAYER), including for existing widgets and overrides.
  -- Cursor resources compare equal when their names and Lua contexts match.
-@@ -430,3 +533,369 @@
+@@ -430,3 +542,372 @@
  -- @field #number rotation Optional clockwise rotation in radians (0 by default). The hotspot is specified in the final rotated cursor canvas - rotation does not enlarge that canvas.
  
  return nil
@@ -7870,13 +8081,14 @@ diff --git a/files/lua_api/openmw/ui.lua b/files/lua_api/openmw/ui.lua
 +-- use/world targets refuse (vanilla drop path not exposed);
 +-- checkUseItem/equipItems/unequipSlots require explicit actor.
 +-- @function [parent=#ui] getDrag
-+-- @return #table {dragId, item, count, from, fromKind, bound} or nil; dragId
-+-- is present only for vanilla-started drags
++-- @param #number captureToken optional
++-- @return #table {dragId, item, count, from, fromKind, bound} or nil;
++-- dragId is zero unless caller holds the active token for a vanilla drag
 +-- @function [parent=#ui] checkDrop
-+-- @param #table target {kind='holder',holder}|{kind='use',actor}|{kind='world'}
++-- @param #table target {kind='holder',holder,generation,captureToken}|{kind='use',actor,generation,captureToken}|{kind='world',generation,captureToken}
 +-- @return #table {ok, reason, dragId, count, crime, bound, equipped};
-+-- holder checks require the vanilla drag generation (Lua starters use
-+-- checkDragComplete with the generation returned by startDrag)
++-- generation is starter-held for Lua drags; vanilla generations require
++-- the current capture token. getLuaDragInfo never exposes a generation.
 +-- @function [parent=#ui] startDragQueued
 +-- @param #GameObject from
 +-- @param #GameObject item
@@ -7936,7 +8148,9 @@ diff --git a/files/lua_api/openmw/ui.lua b/files/lua_api/openmw/ui.lua
 +-- @return #table handle {id, actor, size, valid, setSize, destroy, pick, refresh}
 +-- @function [parent=#ui] setItemClickCapture
 +-- @param #table options {windows={'Inventory','Container','Companion','Trade'}} or nil
++-- @param #number token required when options=nil; registration returns {ok,token}
 +-- @function [parent=#ui] pollEvents
++-- @param #number captureToken required to receive captured item clicks
 +-- @return #table coalesced events list
 +-- @function [parent=#ui] getRequestResult
 +-- @param #number requestId

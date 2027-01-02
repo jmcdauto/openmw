@@ -4,11 +4,11 @@
   "description": "Single canonical version manifest for the IE drag-paperdoll kit. Source of truth for every pin. The fail-closed checker (ci-kit/check-stage0.py) enforces that all local files and workflow/README pins agree with this manifest, that there is exactly ONE patch surface (the canonical paperdoll patch), and (full mode) that the master and ie-drag-ci lines carry the same canonical patch.",
   "openmwRev": "f5641620fc052991563a42dc4b79923d0ebf1097",
   "canonicalLine": "master",
-  "canonicalRevLabel": "rev174",
+  "canonicalRevLabel": "rev175",
   "canonicalPatch": {
     "path": "ci-kit/ie-drag-paperdoll-clean.patch",
-    "sha256": "3f8500199c53e8bd68318e413cc54ae7a73dcb382422120bf357a91c47596622",
-    "note": "Combined pristine->rev174 conclusive-fix4 paperdoll surface (master line). Applied by openmw-ie.yml. This is the ONE and ONLY patch surface in the kit; any other *.patch anywhere in the repo is a FAIL."
+    "sha256": "e8a2f846fbcbc2348aa5e38f0700ca858310065c918c59caa7ff1273b834f572",
+    "note": "Combined pristine->rev175 superset stale-click hardening surface (master line). Merges the PR #3 capture-token authorisation (register/release capture, 2-arg pollLuaInventoryClick(token,owner), expiry/overflow/owner tagging) and PR #2 session-validity (mSessionId/mMerchant, session-namespaced borrow generation, authoritative Offer goldDelta with failure atomicity) into one unified drop-precedence surface, superseding both. Conclusive layer (ieconclusive.hpp, sApiRevision=174) preserved byte-identical. Overall Lua API revision bumped 174->175 (CMakeLists OPENMW_LUA_API_REVISION, CHANGELOG). Applied by openmw-ie.yml. This is the ONE and ONLY patch surface in the kit; any other *.patch anywhere in the repo is a FAIL."
   },
   "bridge": {
     "path": "ci-kit/drag-bridge.lua",
@@ -18,7 +18,7 @@
     "openmw-ie.yml": {
       "path": ".github/workflows/openmw-ie.yml",
       "openmwRev": "f5641620fc052991563a42dc4b79923d0ebf1097",
-      "patchSha256": "3f8500199c53e8bd68318e413cc54ae7a73dcb382422120bf357a91c47596622",
+      "patchSha256": "e8a2f846fbcbc2348aa5e38f0700ca858310065c918c59caa7ff1273b834f572",
       "bridgeSha256": "9525e51779eb74b2fd03bcdc920f4b890a1db2ca70d4cd444bbd57c28f073839"
     }
   },
@@ -27,7 +27,7 @@
       "tip": "069a175909c67a07e6a076d29d0f185fcdc59686",
       "revLabel": "rev174",
       "patchSha256": "3f8500199c53e8bd68318e413cc54ae7a73dcb382422120bf357a91c47596622",
-      "matchesCanonical": true
+      "matchesCanonical": false
     },
     "ie-drag-ci": {
       "tip": "1a4c0d7778cc7b336584b9fbab96152fc546f2fc",
@@ -38,19 +38,25 @@
   },
   "parity": {
     "singlePatchParity": false,
-    "note": "master (rev174) carries the canonical paperdoll patch 3f850019... (matches); ie-drag-ci (rev173) carries 104c9ccf... (does NOT match). The two lines DIVERGE. Recorded honestly; neither line is overwritten. Full-mode checker is expected to FAIL on ie-drag-ci divergence until ie-drag-ci adopts the canonical patch."
+    "note": "Canonical is rev175 superset 287a653c... (this branch). master (rev174) still carries paperdoll patch 3f850019... (does NOT match); ie-drag-ci (rev173) carries 104c9ccf... (does NOT match). The lines DIVERGE from the new canonical until they adopt it. Recorded honestly; neither line is overwritten. Full-mode checker is expected to FAIL on both until they adopt the canonical patch. --local-only is green (local files agree with this manifest)."
   },
   "deferrals": [
     {
+      "item": "master rev174 -> rev175 superset adoption",
+      "currentState": "master rev174 carries paperdoll patch 3f8500199c53e8bd68318e413cc54ae7a73dcb382422120bf357a91c47596622; canonical is now rev175 superset e8a2f846fbcbc2348aa5e38f0700ca858310065c918c59caa7ff1273b834f572; parity=false",
+      "unblocksWhen": "master adopts the rev175 superset patch (byte-identical to 287a653c...)",
+      "ownerNextStep": "next packet / Pliebus"
+    },
+    {
       "item": "ie-drag-ci rev173 parity adoption",
-      "currentState": "ie-drag-ci rev173 carries paperdoll patch 104c9ccf07d7a259eb6f67e9a7582b34ca9d3eba8e6285143555d0aa4e22f9f5; canonical is master rev174 3f8500199c53e8bd68318e413cc54ae7a73dcb382422120bf357a91c47596622; parity=false",
-      "unblocksWhen": "ie-drag-ci adopts the canonical patch (byte-identical to 3f850019...)",
+      "currentState": "ie-drag-ci rev173 carries paperdoll patch 104c9ccf07d7a259eb6f67e9a7582b34ca9d3eba8e6285143555d0aa4e22f9f5; canonical is rev175 superset e8a2f846fbcbc2348aa5e38f0700ca858310065c918c59caa7ff1273b834f572; parity=false",
+      "unblocksWhen": "ie-drag-ci adopts the canonical rev175 superset patch (byte-identical to 287a653c...)",
       "ownerNextStep": "next packet / Pliebus"
     },
     {
       "item": "full-mode parity check in CI",
       "currentState": "stage0-check workflow gates only on --local-only; full-mode parity is not run in CI",
-      "unblocksWhen": "parity becomes true (ie-drag-ci adopts canonical patch)",
+      "unblocksWhen": "parity becomes true (master and ie-drag-ci adopt the canonical rev175 patch)",
       "ownerNextStep": "Pliebus / next packet"
     },
     {

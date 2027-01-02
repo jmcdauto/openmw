@@ -2080,7 +2080,7 @@ diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventory
          mPreview->updatePtr(mPtr);
          mPreview->rebuild();
          mPreview->update();
-@@ -205,6 +237,18 @@
+@@ -205,6 +237,21 @@
  
      void InventoryWindow::clear()
      {
@@ -2095,11 +2095,14 @@ diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventory
 +        mLuaActorPreview.reset();
 +        mLuaActorPreviewPtr = MWWorld::Ptr();
 +        mLuaBorrowed.clear();
-+        mLuaBorrowGeneration = 0;
++        // mLuaBorrowGeneration is intentionally NOT reset here: borrow
++        // generations are namespaced by the monotonic session id and must
++        // stay unique for their whole presentation lifetime, so a stale token
++        // from a previous window/session can never collide with a new one.
          mPtr = MWWorld::Ptr();
          mTradeModel = nullptr;
          mSortModel = nullptr;
-@@ -292,6 +336,8 @@
+@@ -292,6 +339,8 @@
          }
  
          const ItemStack& item = mTradeModel->getItem(index);
@@ -2108,7 +2111,7 @@ diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventory
          const ESM::RefId& sound = item.mBase.getClass().getDownSoundId(item.mBase);
  
          MWWorld::Ptr object = item.mBase;
-@@ -416,12 +462,33 @@
+@@ -416,12 +465,35 @@
      void InventoryWindow::dragItem(MyGUI::Widget* /*sender*/, std::size_t count)
      {
          ensureSelectedItemUnequipped(static_cast<int>(count));
@@ -2137,6 +2140,8 @@ diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventory
 +                click.mCount = count;
 +                click.mEquipped = item.mType == ItemStack::Type_Equipped;
 +                click.mGeneration = ++mLuaClickGeneration;
++                click.mSessionId = mLuaCaptureSessionId;
++                click.mMerchant = MWWorld::Ptr(); // container/companion: no merchant
 +                mLuaClickQueue.push_back(click);
 +            }
 +            return;
@@ -2144,7 +2149,7 @@ diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventory
          ensureSelectedItemUnequipped(static_cast<int>(count));
          mItemTransfer->apply(mTradeModel->getItem(mSelectedItem), count, *mItemView);
          notifyContentChanged();
-@@ -429,6 +496,28 @@
+@@ -429,6 +501,33 @@
  
      void InventoryWindow::sellItem(MyGUI::Widget* /*sender*/, std::size_t count)
      {
@@ -2166,6 +2171,11 @@ diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventory
 +                click.mCount = count;
 +                click.mEquipped = item.mType == ItemStack::Type_Equipped;
 +                click.mGeneration = ++mLuaClickGeneration;
++                click.mSessionId = mLuaCaptureSessionId;
++                // Sell only queues while trading (mTrading guard above), so the
++                // trade window and its merchant are valid at queue time.
++                click.mMerchant
++                    = MWBase::Environment::get().getWindowManager()->getTradeWindow()->getPtr();
 +                mLuaClickQueue.push_back(click);
 +            }
 +            return;
@@ -2173,7 +2183,7 @@ diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventory
          ensureSelectedItemUnequipped(static_cast<int>(count));
          const ItemStack& item = mTradeModel->getItem(mSelectedItem);
          const ESM::RefId& sound = item.mBase.getClass().getUpSoundId(item.mBase);
-@@ -468,8 +557,10 @@
+@@ -468,8 +567,10 @@
      {
          const ItemStack& item = mTradeModel->getItem(mSelectedItem);
          ensureSelectedItemUnequipped(static_cast<int>(count));
@@ -2186,7 +2196,7 @@ diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventory
          notifyContentChanged();
  
          const bool wasEquipped = item.mType == ItemStack::Type_Equipped;
-@@ -702,20 +793,102 @@
+@@ -702,20 +803,102 @@
          // else: will be updated in open()
      }
  
@@ -2299,24 +2309,27 @@ diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventory
          }
          else
          {
-@@ -792,12 +965,61 @@
+@@ -792,12 +975,86 @@
  
      void InventoryWindow::setTrading(bool trading)
      {
 +        if (trading && !mTrading)
-+            mLuaBorrowGeneration = 0; // new barter session
++            ++mLuaCaptureSessionId; // new barter session: invalidate queued clicks
          mTrading = trading;
 +        if (!trading)
 +        {
 +            mLuaClickQueue.clear(); // no stale sell clicks across barter exit
 +            clearLuaBorrow(); // leaked borrow must never hide outside barter
-+            mLuaBorrowGeneration = 0;
++            ++mLuaCaptureSessionId; // barter exit: invalidate queued clicks
++            // mLuaBorrowGeneration is intentionally NOT reset: generations are
++            // session-namespaced and monotonic, so stale tokens stay rejected.
 +        }
 +    }
 +
 +    void InventoryWindow::setLuaInventoryCapture(bool enabled)
 +    {
 +        mLuaCapture = enabled;
++        ++mLuaCaptureSessionId; // enable/disable changes the capture context
 +        if (!enabled)
 +        {
 +            mLuaClickQueue.clear();
@@ -2344,11 +2357,33 @@ diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventory
 +
 +    InventoryWindow::LuaInventoryClick InventoryWindow::pollLuaInventoryClick()
 +    {
-+        if (mLuaClickQueue.empty())
-+            return LuaInventoryClick{};
-+        LuaInventoryClick click = mLuaClickQueue.front();
-+        mLuaClickQueue.erase(mLuaClickQueue.begin());
-+        return click;
++        // Re-validate every queued click against the CURRENT session before it
++        // is handed to Lua: a click queued for a previous session, a different
++        // merchant, or a now-closed window is dropped (no item/gold movement),
++        // so a stale action can never apply to the wrong session.
++        while (!mLuaClickQueue.empty())
++        {
++            LuaInventoryClick click = mLuaClickQueue.front();
++            mLuaClickQueue.erase(mLuaClickQueue.begin());
++            if (!click.mOk || click.mSessionId != mLuaCaptureSessionId)
++                continue; // stale capture session: drop without applying
++            bool valid = false;
++            if (click.mAction == "sell")
++            {
++                TradeWindow* trade
++                    = MWBase::Environment::get().getWindowManager()->getTradeWindow();
++                valid = mTrading && trade != nullptr && trade->getPtr() == click.mMerchant;
++            }
++            else if (click.mAction == "transfer")
++            {
++                // Window still open: still in the container/companion mode the
++                // click was queued for.
++                valid = (mGuiMode == GM_Container || mGuiMode == GM_Companion);
++            }
++            if (valid)
++                return click;
++        }
++        return LuaInventoryClick{};
      }
  
      void InventoryWindow::dirtyPreview()
@@ -2361,7 +2396,7 @@ diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventory
  
          updateArmorRating();
      }
-@@ -873,7 +1095,7 @@
+@@ -873,7 +1130,7 @@
              throw std::runtime_error("Added item not found");
  
          if (mDragAndDrop->mIsOnDragAndDrop)
@@ -2370,7 +2405,7 @@ diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventory
  
          if (MyGUI::InputManager::getInstance().isAltPressed())
          {
-@@ -883,7 +1105,7 @@
+@@ -883,7 +1140,7 @@
          }
          else
          {
@@ -2379,7 +2414,7 @@ diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventory
          }
  
          MWBase::Environment::get().getWindowManager()->updateSpellWindow();
-@@ -952,6 +1174,8 @@
+@@ -952,6 +1209,8 @@
      void InventoryWindow::rebuildAvatar()
      {
          mPreview->rebuild();
@@ -2388,7 +2423,7 @@ diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventory
      }
  
      void InventoryWindow::onInventoryUpdate(const MWWorld::Ptr& ptr)
-@@ -1126,4 +1350,1116 @@
+@@ -1126,4 +1385,1124 @@
          mItemView->setActiveControllerWindow(active);
          WindowBase::setActiveControllerWindow(active);
      }
@@ -2701,6 +2736,7 @@ diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventory
 +                mBarterMerchant = r.mMerchant;
 +                r.mSessionId = ++mBarterSessionId;
 +                ++mBarterRevision;
++                ++mLuaCaptureSessionId; // merchant change invalidates queued clicks
 +            }
 +            r.mSessionId = mBarterSessionId;
 +            r.mRevision = mBarterRevision;
@@ -3194,7 +3230,15 @@ diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventory
 +                // temporarily satisfy its gate, restore after.
 +                const bool capture = mLuaCapture;
 +                mLuaCapture = true;
-+                r = adjustVanillaBarterBorrowForLua(item, delta, mLuaBorrowGeneration + 1);
++                // Namespace the borrow generation by the monotonic barter
++                // session id (high bits) with a per-session counter (low
++                // bits). Session ids only increase, so a token from a previous
++                // session always compares stale against the current session's
++                // generation and can never collide with a newer borrow.
++                const std::uint64_t nextBorrowGeneration
++                    = (static_cast<std::uint64_t>(mBarterSessionId) << 32)
++                      | ((mLuaBorrowGeneration & 0xFFFFFFFFull) + 1);
++                r = adjustVanillaBarterBorrowForLua(item, delta, nextBorrowGeneration);
 +                mLuaCapture = capture;
 +            }
 +            else
@@ -3313,20 +3357,18 @@ diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventory
 +                r.mReason = "stale";
 +                return r;
 +            }
-+            const int balanceBefore = trade->mCurrentBalance;
-+            const std::size_t borrowedBefore = mTradeModel ? mTradeModel->getItemsBorrowedFromUs().size() : 0;
-+            const std::size_t merchantBorrowedBefore
-+                = trade->mTradeModel ? trade->mTradeModel->getItemsBorrowedFromUs().size() : 0;
-+            trade->submitForLua(); // vanilla Offer: haggle/refusal inside
++            // Authoritative result: the engine's own Offer outcome (haggle
++            // decision + actual gold delta). Never inferred from before/after
++            // state comparison, so a rejected/incomplete Offer can never be
++            // reported as success and no optimistic state change is made.
++            const TradeWindow::LuaOfferResult offer = trade->submitForLua();
 +            ++mBarterRevision;
-+            if (mTrading && trade->mCurrentBalance == balanceBefore
-+                && (mTradeModel ? mTradeModel->getItemsBorrowedFromUs().size() : 0) == borrowedBefore
-+                && (trade->mTradeModel ? trade->mTradeModel->getItemsBorrowedFromUs().size() : 0)
-+                    == merchantBorrowedBefore
-+                && (borrowedBefore > 0 || merchantBorrowedBefore > 0 || balanceBefore != 0))
++            if (!offer.mOk)
 +            {
++                // Rejected or incomplete: session stays open, no session bump,
++                // no item/gold movement beyond what the engine already did.
 +                r.mOk = false;
-+                r.mReason = "offer-rejected"; // haggle refusal, session stays open
++                r.mReason = offer.mReason.empty() ? "offer-rejected" : offer.mReason;
 +                r.mGeneration = mBarterRevision;
 +                return r;
 +            }
@@ -3334,6 +3376,7 @@ diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventory
 +            mBarterMerchant = MWWorld::Ptr();
 +            r.mOk = true;
 +            r.mGeneration = mBarterRevision;
++            r.mGoldDelta = offer.mGoldDelta; // actual gold outcome, authoritative
 +            return r;
 +        }
 +        catch (...)
@@ -3532,7 +3575,7 @@ diff --git a/apps/openmw/mwgui/inventorywindow.hpp b/apps/openmw/mwgui/inventory
  }
  
  namespace MWGui
-@@ -44,11 +56,154 @@
+@@ -44,11 +56,160 @@
          /// start trading, disables item drag&drop
          void setTrading(bool trading);
  
@@ -3550,6 +3593,11 @@ diff --git a/apps/openmw/mwgui/inventorywindow.hpp b/apps/openmw/mwgui/inventory
 +            std::size_t mCount = 0;
 +            bool mEquipped = false;
 +            std::uint64_t mGeneration = 0;
++            // Session identity captured at queue time: the capture session id
++            // and (for barter sell) the merchant Ptr. Poll validates both so a
++            // click queued for a previous session/merchant/window is dropped.
++            std::uint64_t mSessionId = 0;
++            MWWorld::Ptr mMerchant;
 +        };
 +        void setLuaInventoryCapture(bool enabled);
 +        LuaInventoryClick pollLuaInventoryClick();
@@ -3563,6 +3611,7 @@ diff --git a/apps/openmw/mwgui/inventorywindow.hpp b/apps/openmw/mwgui/inventory
 +            std::string mReason;
 +            std::size_t mBorrowed = 0;
 +            std::uint64_t mGeneration = 0;
++            int mGoldDelta = 0; // authoritative gold outcome (barter submit)
 +        };
 +        LuaBorrowResult adjustVanillaBarterBorrowForLua(
 +            const MWWorld::Ptr& item, int delta, std::uint64_t generation);
@@ -3687,7 +3736,7 @@ diff --git a/apps/openmw/mwgui/inventorywindow.hpp b/apps/openmw/mwgui/inventory
  
          void rebuildAvatar();
  
-@@ -113,11 +268,38 @@
+@@ -113,11 +274,43 @@
          int mLastXSize;
          int mLastYSize;
  
@@ -3713,6 +3762,11 @@ diff --git a/apps/openmw/mwgui/inventorywindow.hpp b/apps/openmw/mwgui/inventory
 +        std::uint64_t mBarterSessionId = 0;
 +        std::uint64_t mBarterRevision = 0;
 +        MWWorld::Ptr mBarterMerchant;
++        // Capture-session identity: bumped on every capture-context change
++        // (capture enable/disable, barter enter/exit, merchant change). Queued
++        // LuaInventoryClick entries bind to it and are dropped at poll time if it
++        // no longer matches, so a click can never outlive its session.
++        std::uint64_t mLuaCaptureSessionId = 0;
 +        std::vector<std::pair<MWWorld::Ptr, std::size_t>> mLuaBorrowed;
 +        void clearLuaBorrow();
 +        bool actorPreviewAllowedForLua(const MWWorld::Ptr& actor) const;
@@ -3727,7 +3781,7 @@ diff --git a/apps/openmw/mwgui/inventorywindow.hpp b/apps/openmw/mwgui/inventory
  
          void toggleMaximized();
  
-@@ -146,6 +328,9 @@
+@@ -146,6 +339,9 @@
          void onFilterChanged(MyGUI::Widget* sender);
          void onNameFilterChanged(MyGUI::EditBox* sender);
          void onAvatarClicked(MyGUI::Widget* sender);
@@ -3822,6 +3876,103 @@ diff --git a/apps/openmw/mwgui/tradeitemmodel.hpp b/apps/openmw/mwgui/tradeitemm
  
      private:
          void borrowImpl(const ItemStack& item, std::vector<ItemStack>& out);
+diff --git a/apps/openmw/mwgui/tradewindow.cpp b/apps/openmw/mwgui/tradewindow.cpp
+--- a/apps/openmw/mwgui/tradewindow.cpp
++++ b/apps/openmw/mwgui/tradewindow.cpp
+@@ -385,8 +385,10 @@
+         onOfferButtonClicked(mOfferButton);
+     }
+ 
+-    void TradeWindow::onOfferButtonClicked(MyGUI::Widget* /*sender*/)
+-    {
++    TradeWindow::LuaOfferResult TradeWindow::offerToMerchant()
++    {
++        LuaOfferResult result;
++
+         TradeItemModel* playerItemModel
+             = MWBase::Environment::get().getWindowManager()->getInventoryWindow()->getTradeModel();
+ 
+@@ -403,7 +405,8 @@
+         {
+             // user notification
+             MWBase::Environment::get().getWindowManager()->messageBox("#{sBarterDialog11}");
+-            return;
++            result.mReason = "no-items";
++            return result;
+         }
+ 
+         MWWorld::Ptr player = MWMechanics::getPlayer();
+@@ -414,7 +417,8 @@
+         {
+             // user notification
+             MWBase::Environment::get().getWindowManager()->messageBox("#{sBarterDialog1}");
+-            return;
++            result.mReason = "cannot-afford";
++            return result;
+         }
+ 
+         // check if the merchant can afford this
+@@ -422,7 +426,8 @@
+         {
+             // user notification
+             MWBase::Environment::get().getWindowManager()->messageBox("#{sBarterDialog2}");
+-            return;
++            result.mReason = "merchant-cannot-afford";
++            return result;
+         }
+ 
+         // check if the player is attempting to sell back an item stolen from this actor
+@@ -440,11 +445,15 @@
+ 
+                 onCancelButtonClicked(mCancelButton);
+                 MWBase::Environment::get().getWindowManager()->exitCurrentGuiMode();
+-                return;
++                result.mReason = "stolen";
++                return result;
+             }
+         }
+ 
++        // Authoritative engine result: the haggle decision itself, never a
++        // prediction from before/after state comparison.
+         bool offerAccepted = haggle(player, mPtr, mCurrentBalance, mCurrentMerchantOffer);
++        result.mAccepted = offerAccepted;
+ 
+         // apply disposition change if merchant is NPC
+         if (mPtr.getClass().isNpc())
+@@ -459,7 +468,8 @@
+         if (!offerAccepted)
+         {
+             MWBase::Environment::get().getWindowManager()->messageBox("#{sNotifyMessage9}");
+-            return;
++            result.mReason = "haggle-rejected";
++            return result;
+         }
+ 
+         // make the item transfer
+@@ -467,6 +477,7 @@
+         playerItemModel->transferItems();
+ 
+         // transfer the gold
++        const int goldDelta = mCurrentBalance;
+         if (mCurrentBalance != 0)
+         {
+             addOrRemoveGold(mCurrentBalance, player);
+@@ -478,6 +489,15 @@
+ 
+         MWBase::Environment::get().getWindowManager()->playSound(ESM::RefId::stringRefId("Item Gold Up"));
+         MWBase::Environment::get().getWindowManager()->removeGuiMode(GM_Barter);
++
++        result.mOk = true;
++        result.mGoldDelta = goldDelta;
++        return result;
++    }
++
++    void TradeWindow::onOfferButtonClicked(MyGUI::Widget* /*sender*/)
++    {
++        (void)offerToMerchant();
+     }
+ 
+     void TradeWindow::onAccept(MyGUI::EditBox* sender)
 diff --git a/apps/openmw/mwgui/tradewindow.hpp b/apps/openmw/mwgui/tradewindow.hpp
 --- a/apps/openmw/mwgui/tradewindow.hpp
 +++ b/apps/openmw/mwgui/tradewindow.hpp
@@ -3841,10 +3992,19 @@ diff --git a/apps/openmw/mwgui/tradewindow.hpp b/apps/openmw/mwgui/tradewindow.h
  
          void onClose() override;
          void onFrame(float dt) override;
-@@ -45,6 +48,16 @@
+@@ -45,6 +48,28 @@
          EventHandle_TradeDone eventTradeDone;
  
          std::string_view getWindowIdForLua() const override { return "Trade"; }
++        // Authoritative Offer result for Lua: the engine's own haggle
++        // decision and the actual gold delta, never a prediction.
++        struct LuaOfferResult
++        {
++            bool mOk = false;      // offer accepted and transaction completed
++            bool mAccepted = false; // haggle() accepted
++            std::string mReason;   // failure reason, "" on success
++            int mGoldDelta = 0;    // signed gold actually transferred
++        };
 +        // Lua barter mutators: same vanilla paths as the buttons.
 +        void setBalanceForLua(int gold)
 +        {
@@ -3852,7 +4012,10 @@ diff --git a/apps/openmw/mwgui/tradewindow.hpp b/apps/openmw/mwgui/tradewindow.h
 +            updateOffer();
 +            updateLabels();
 +        }
-+        void submitForLua() { onOfferButtonClicked(mOfferButton); }
++        // Authoritative result: runs the vanilla Offer path and returns the
++        // engine's actual outcome (callers must branch on it, not predict).
++        LuaOfferResult submitForLua() { return offerToMerchant(); }
++        LuaOfferResult offerToMerchant();
 +        void cancelForLua() { onCancelButtonClicked(mCancelButton); }
 +        SortFilterItemModel* getSortFilterModel() { return mSortModel; }
  
@@ -4998,10 +5161,15 @@ diff --git a/apps/openmw/mwlua/uibindings.cpp b/apps/openmw/mwlua/uibindings.cpp
          api["setCursorVisible"] = [luaManager = context.mLuaManager](bool visible) {
              luaManager->addAction(
                  [visible] { MWBase::Environment::get().getWindowManager()->setCursorVisible(visible); });
-@@ -473,6 +1046,2178 @@
-         // TODO
-         // api["_showMouseCursor"] = [](bool) {};
+@@ -470,8 +1043,2184 @@
+         api["_isWindowVisible"]
+             = [windowManager](std::string_view window) { return windowManager->isWindowVisible(window); };
  
+-        // TODO
+-        // api["_showMouseCursor"] = [](bool) {};
++        // _showMouseCursor is intentionally not bound: the public setCursorVisible
++        // API above already covers cursor visibility; no private hook is needed.
++
 +
 +        // Drag bridge + character preview (player context only; menu gets refused results).
 +        // Generation is caller-held and mandatory for complete/cancel: read it
@@ -5770,6 +5938,7 @@ diff --git a/apps/openmw/mwlua/uibindings.cpp b/apps/openmw/mwlua/uibindings.cpp
 +                std::uint64_t mDragId = 0;
 +                std::size_t mCount = 0;
 +                int mFailedIndex = -1;
++                int mGoldDelta = 0; // authoritative gold outcome (barter submit)
 +            };
 +            std::unordered_map<std::uint64_t, Result> mResults;
 +            std::uint64_t mSession = 1;
@@ -6287,6 +6456,7 @@ diff --git a/apps/openmw/mwlua/uibindings.cpp b/apps/openmw/mwlua/uibindings.cpp
 +                        if (result.mDragId != 0)
 +                            res["dragId"] = static_cast<double>(result.mDragId);
 +                        res["count"] = static_cast<double>(result.mCount);
++                        res["goldDelta"] = static_cast<double>(result.mGoldDelta);
 +                        if (result.mFailedIndex >= 0)
 +                            res["failedIndex"] = result.mFailedIndex + 1;
 +                        // async:callback userdata, callable table, or function.
@@ -6329,6 +6499,7 @@ diff --git a/apps/openmw/mwlua/uibindings.cpp b/apps/openmw/mwlua/uibindings.cpp
 +            res["reason"] = it->second.mReason;
 +            res["dragId"] = static_cast<double>(it->second.mDragId);
 +            res["count"] = static_cast<double>(it->second.mCount);
++            res["goldDelta"] = static_cast<double>(it->second.mGoldDelta);
 +            if (it->second.mFailedIndex >= 0)
 +                res["failedIndex"] = it->second.mFailedIndex + 1;
 +            return res;
@@ -6725,6 +6896,7 @@ diff --git a/apps/openmw/mwlua/uibindings.cpp b/apps/openmw/mwlua/uibindings.cpp
 +                out.mReason = done.mReason;
 +                out.mCount = done.mBorrowed;
 +                out.mDragId = done.mGeneration;
++                out.mGoldDelta = done.mGoldDelta;
 +                return out;
 +            });
 +        };
@@ -7173,10 +7345,9 @@ diff --git a/apps/openmw/mwlua/uibindings.cpp b/apps/openmw/mwlua/uibindings.cpp
 +                return false;
 +            }
 +        };
-+
+ 
          return api;
      }
- 
 diff --git a/apps/openmw/mwlua/worldbindings.cpp b/apps/openmw/mwlua/worldbindings.cpp
 --- a/apps/openmw/mwlua/worldbindings.cpp
 +++ b/apps/openmw/mwlua/worldbindings.cpp
@@ -7620,7 +7791,7 @@ diff --git a/files/lua_api/openmw/ui.lua b/files/lua_api/openmw/ui.lua
  -- Register a hardware cursor backed by a texture in the virtual filesystem. Use the result as a widget's `props.cursor`, or pass it to @{#(ui).setCursor} to override all widget cursors.
  -- Registering the same name again replaces the cursor in the current Lua context (MENU or PLAYER), including for existing widgets and overrides.
  -- Cursor resources compare equal when their names and Lua contexts match.
-@@ -430,3 +531,366 @@
+@@ -430,3 +531,370 @@
  -- @field #number rotation Optional clockwise rotation in radians (0 by default). The hotspot is specified in the final rotated cursor canvas - rotation does not enlarge that canvas.
  
  return nil
@@ -7783,6 +7954,10 @@ diff --git a/files/lua_api/openmw/ui.lua b/files/lua_api/openmw/ui.lua
 +-- @function [parent=#ui] barterSubmit
 +-- @param #number sessionId vanilla Offer path
 +-- @return #number requestId
++-- Authoritative result: the callback / getRequestResult table carries the
++-- engine's actual Offer outcome (`ok`, `reason` on failure, `goldDelta` =
++-- signed gold actually transferred). Callers must branch on this result,
++-- never predict success from a precomputed expectation.
 +-- @function [parent=#ui] barterCancel
 +-- @param #number sessionId
 +-- @return #number requestId

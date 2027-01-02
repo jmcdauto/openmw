@@ -1,4 +1,6 @@
-# Install + proof rev174 conclusive-fix (side-by-side, copied save only, Jack go first)
+# Legacy install + proof rev174 conclusive-fix (not applicable to PR #3 extraction)
+The steps and patch hash below refer to the prior rev174 packet. The PR #3
+NO-MERGE candidate is compile-probe only; do not install or activate it.
 Never overwrite Jack's install. Rollback = delete copy folder, restore ff28ba66 build 53034060859 + Lua d32853a3 + recorded settings.
 1. Download single `openmw-ie-<run_id>-<attempt>` artifact, unzip once.
    CI-ID.txt must show openmw_rev f5641620fc052991563a42dc4b79923d0ebf1097

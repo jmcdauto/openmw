@@ -6,7 +6,9 @@ Enforces that the IE drag-paperdoll kit has ONE canonical version manifest
 
   * VERSION.json exists, parses, and every required field is well-formed
     (64-hex sha256, 40-hex rev).
-  * Every declared file exists and its actual SHA256 equals VERSION.json.
+  * Every declared file exists and its content hash equals VERSION.json.
+    The patch and bridge hashes use LF-normalized bytes so CRLF checkouts are
+    equivalent without masking content changes.
   * Workflow pins (OPENMW_REV / PATCH_SHA256 / BRIDGE_SHA256) in
     .github/workflows/openmw-ie.yml equal VERSION.json.
   * README hash references equal VERSION.json (a stale hash is a FAIL).
@@ -46,7 +48,7 @@ import json
 import re
 import subprocess
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parent.parent
 KIT = ROOT / "ci-kit"
@@ -70,8 +72,22 @@ def sha256_file(path):
     return h.hexdigest()
 
 
+def normalize_repo_path(path):
+    """Use POSIX separators for repository-relative paths on every OS."""
+    return str(path).replace("\\", "/")
+
+
+def normalize_lf(data):
+    """Normalize CRLF checkout bytes while preserving non-line-ending content."""
+    return data.replace(b"\r\n", b"\n")
+
+
 def sha256_bytes(b):
     return hashlib.sha256(b).hexdigest()
+
+
+def sha256_normalized_file(path):
+    return sha256_bytes(normalize_lf(path.read_bytes()))
 
 
 def extract_pin(text, key):
@@ -138,21 +154,21 @@ def main():
         node = v.get(key)
         if not isinstance(node, dict):
             continue
-        rel = node.get("path", "")
+        rel = normalize_repo_path(node.get("path", ""))
         p = ROOT / rel
         if not p.is_file():
             record(f"file-{key}", f"{rel} exists", False, "missing file")
             continue
-        actual = sha256_file(p)
+        actual = sha256_normalized_file(p)
         expected = node.get("sha256", "")
-        record(f"file-{key}", f"{rel} actual SHA256 == VERSION.json",
+        record(f"file-{key}", f"{rel} LF-normalized SHA256 == VERSION.json",
                actual == expected,
                f"actual={actual} expected={expected}")
 
     # ---- 3. workflow pins == VERSION.json ----
     wp = v.get("workflowPins", {})
     for wfname, wfnode in wp.items():
-        wfpath = ROOT / wfnode.get("path", wfname)
+        wfpath = ROOT / normalize_repo_path(wfnode.get("path", wfname))
         if not wfpath.is_file():
             record(f"workflow-{wfname}", f"{wfnode.get('path')} exists",
                    False, "missing file")
@@ -210,24 +226,23 @@ def main():
         return out
 
     all_patches = _repo_files(".patch")
-    canon_rel = v.get("canonicalPatch", {}).get("path", "")
-    canon_name = Path(canon_rel).name
+    canon_rel = normalize_repo_path(v.get("canonicalPatch", {}).get("path", ""))
     canon_sha = v.get("canonicalPatch", {}).get("sha256", "")
 
     record("parity-patch-count",
            "exactly one *.patch in the whole repo",
            len(all_patches) == 1,
-           f"found={[str(p.relative_to(ROOT)) for p in all_patches]}")
+           f"found={[normalize_repo_path(p.relative_to(ROOT)) for p in all_patches]}")
 
     # the single patch must be the canonical one (by path and by sha)
     if len(all_patches) == 1:
         the_patch = all_patches[0]
         record("parity-canon-is-only-patch",
                "the sole *.patch is the canonical patch",
-               str(the_patch.relative_to(ROOT)) == canon_rel
-               and sha256_file(the_patch) == canon_sha,
-               f"path={the_patch.relative_to(ROOT)} canon={canon_rel} "
-               f"sha={sha256_file(the_patch)} canon_sha={canon_sha}")
+               normalize_repo_path(the_patch.relative_to(ROOT)) == canon_rel
+               and sha256_normalized_file(the_patch) == canon_sha,
+               f"path={normalize_repo_path(the_patch.relative_to(ROOT))} canon={canon_rel} "
+               f"sha={sha256_normalized_file(the_patch)} canon_sha={canon_sha}")
     else:
         record("parity-canon-is-only-patch",
                "the sole *.patch is the canonical patch",
@@ -239,7 +254,10 @@ def main():
     for key in ("canonicalPatch", "bridge"):
         node = v.get(key, {})
         if isinstance(node, dict) and node.get("path"):
-            declared[key] = (Path(node["path"]).name, node.get("sha256", ""))
+            declared[key] = (
+                PurePosixPath(normalize_repo_path(node["path"])).name,
+                node.get("sha256", ""),
+            )
     root_dupes = []
     for p in _repo_files():
         rel = p.relative_to(ROOT)
@@ -247,18 +265,22 @@ def main():
         if len(rel.parts) != 1:
             continue
         for key, (decl_name, decl_sha) in declared.items():
-            if p.name == decl_name or sha256_file(p) == decl_sha:
-                root_dupes.append(f"{rel} (matches {key} {decl_name})")
+            if (p.name == decl_name or sha256_file(p) == decl_sha
+                    or sha256_normalized_file(p) == decl_sha):
+                root_dupes.append(
+                    f"{normalize_repo_path(rel)} (matches {key} {decl_name})")
     record("parity-no-root-dupes",
            "no root-level file duplicates a declared ci-kit artefact",
            not root_dupes, f"duplicates={root_dupes}")
 
     # any *.patch not declared in VERSION.json -> FAIL (covers a second patch
     # even if it were somehow allowed by the count rule above)
-    declared_patch_names = {Path(node["path"]).name
-                            for node in (v.get("canonicalPatch", {}),)
-                            if isinstance(node, dict) and node.get("path")}
-    undeclared = [str(p.relative_to(ROOT)) for p in all_patches
+    declared_patch_names = {
+        PurePosixPath(normalize_repo_path(node["path"])).name
+        for node in (v.get("canonicalPatch", {}),)
+        if isinstance(node, dict) and node.get("path")
+    }
+    undeclared = [normalize_repo_path(p.relative_to(ROOT)) for p in all_patches
                   if p.name not in declared_patch_names]
     record("parity-no-undeclared-patch",
            "every *.patch in the repo is declared in VERSION.json",
@@ -292,7 +314,7 @@ def main():
                     blob = subprocess.run(
                         ["git", "show", f"{ref}:ci-kit/ie-drag-paperdoll-clean.patch"],
                         cwd=ROOT, check=True, capture_output=True)
-                    line_sha = sha256_bytes(blob.stdout)
+                    line_sha = sha256_bytes(normalize_lf(blob.stdout))
                 except Exception as e:
                     record(f"parity-{line}",
                            f"{line} patch blob hash == canonical",

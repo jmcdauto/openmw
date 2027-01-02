@@ -59,25 +59,56 @@ def main():
         return finish()
     record("checker-present", "ci-kit/check-stage0.py present", True)
 
-    # Baseline: clean tree must PASS in local-only mode.
+    # Baseline: clean tree and CRLF checkouts of the text artefacts must PASS.
     with tempfile.TemporaryDirectory() as td:
         tree = Path(td) / "base"
         copy_kit(tree)
-        code, out = run_checker(tree, local_only=True)
-        record("baseline-pass", "clean tree checker PASS (exit 0)",
-               code == 0, f"exit={code}")
+        baseline_code, _ = run_checker(tree, local_only=True)
 
-        # --- Case 1: corrupt a VERSION.json hash ---
+        crlf_tree = Path(td) / "crlf"
+        copy_kit(crlf_tree)
+        for rel in ("ci-kit/ie-drag-paperdoll-clean.patch", "ci-kit/drag-bridge.lua"):
+            artifact = crlf_tree / rel
+            data = artifact.read_bytes().replace(b"\r\n", b"\n")
+            artifact.write_bytes(data.replace(b"\n", b"\r\n"))
+        crlf_version = crlf_tree / "ci-kit" / "VERSION.json"
+        crlf_manifest = json.loads(crlf_version.read_text())
+        for key in ("canonicalPatch", "bridge"):
+            crlf_manifest[key]["path"] = crlf_manifest[key]["path"].replace("/", "\\")
+        for node in crlf_manifest["workflowPins"].values():
+            node["path"] = node["path"].replace("/", "\\")
+        crlf_version.write_text(json.dumps(crlf_manifest))
+        crlf_code, _ = run_checker(crlf_tree, local_only=True)
+        record("baseline-pass",
+               "clean tree and CRLF artifacts/backslash paths PASS (exit 0)",
+               baseline_code == 0 and crlf_code == 0,
+               f"clean={baseline_code} crlf-and-backslash={crlf_code}")
+
+        # --- Case 1: manifest mismatch and real artifact corruption fail ---
         t1 = Path(td) / "c1"
         copy_kit(t1)
         vp = t1 / "ci-kit" / "VERSION.json"
         v = json.loads(vp.read_text())
         v["canonicalPatch"]["sha256"] = "0" * 64
         vp.write_text(json.dumps(v))
-        code, out = run_checker(t1, local_only=True)
+        manifest_code, _ = run_checker(t1, local_only=True)
+
+        t1_patch = Path(td) / "c1-patch-content"
+        copy_kit(t1_patch)
+        patch = t1_patch / "ci-kit" / "ie-drag-paperdoll-clean.patch"
+        patch.write_bytes(patch.read_bytes() + b"\n# corrupted\n")
+        patch_code, _ = run_checker(t1_patch, local_only=True)
+
+        t1_bridge = Path(td) / "c1-bridge-content"
+        copy_kit(t1_bridge)
+        bridge = t1_bridge / "ci-kit" / "drag-bridge.lua"
+        bridge.write_bytes(bridge.read_bytes() + b"\n-- corrupted\n")
+        bridge_code, _ = run_checker(t1_bridge, local_only=True)
         record("neg-corrupt-hash",
-               "corrupt VERSION.json hash -> FAIL non-zero",
-               code != 0, f"exit={code}")
+               "wrong manifest hash or corrupted patch/bridge -> FAIL non-zero",
+               manifest_code != 0 and patch_code != 0 and bridge_code != 0,
+               f"manifest={manifest_code} patch-content={patch_code} "
+               f"bridge-content={bridge_code}")
 
         # --- Case 2: remove a declared file (drag-bridge.lua) ---
         t2 = Path(td) / "c2"

@@ -1,5 +1,3 @@
-diff --git a/CHANGELOG.md b/CHANGELOG.md
-index e1c614d..da9cd7c 100644
 --- a/CHANGELOG.md
 +++ b/CHANGELOG.md
 @@ -1,6 +1,14 @@
@@ -17,11 +15,9 @@ index e1c614d..da9cd7c 100644
      Bug #2633: Problems with water and transparent objects
      Bug #2708: Launcher: the position of disabled content files is not saved
      Bug #4749: Refraction in the water shader causes artifacts
-diff --git a/CMakeLists.txt b/CMakeLists.txt
-index e7dd12c..2abda6f 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -57,6 +57,13 @@ option(BUILD_OPENCS_TESTS       "Build OpenMW Construction Set tests" OFF)
+@@ -57,6 +57,13 @@
  option(BUILD_OPENMW_TESTS       "Build OpenMW tests" OFF)
  option(PRECOMPILE_HEADERS_WITH_MSVC "Precompile most common used headers with MSVC (alternative to ccache)" ON)
  
@@ -35,7 +31,7 @@ index e7dd12c..2abda6f 100644
  set(OpenGL_GL_PREFERENCE LEGACY)  # Use LEGACY as we use GL2; GLNVD is for GL3 and up.
  
  if (BUILD_LAUNCHER OR BUILD_OPENCS OR BUILD_WIZARD OR BUILD_OPENCS_TESTS)
-@@ -92,7 +99,7 @@ message(STATUS "Configuring OpenMW...")
+@@ -92,7 +99,7 @@
  set(OPENMW_VERSION_MAJOR 0)
  set(OPENMW_VERSION_MINOR 52)
  set(OPENMW_VERSION_RELEASE 0)
@@ -44,7 +40,7 @@ index e7dd12c..2abda6f 100644
  set(OPENMW_POSTPROCESSING_API_REVISION 5)
  
  set(OPENMW_VERSION_COMMITHASH "")
-@@ -786,6 +793,13 @@ endif()
+@@ -786,6 +793,13 @@
  if (BUILD_COMPONENTS_TESTS)
      add_subdirectory(apps/components_tests)
  endif()
@@ -58,7 +54,7 @@ index e7dd12c..2abda6f 100644
  
  if (BUILD_BENCHMARKS)
      add_subdirectory(apps/benchmarks)
-@@ -806,6 +820,13 @@ endif()
+@@ -806,6 +820,13 @@
  if (BUILD_OPENMW_TESTS)
      add_subdirectory(apps/openmw_tests)
  endif()
@@ -72,8 +68,6 @@ index e7dd12c..2abda6f 100644
  
  if (WIN32)
      if (MSVC)
-diff --git a/apps/openmw/mwbase/windowmanager.hpp b/apps/openmw/mwbase/windowmanager.hpp
-index 4c1caea..e346892 100644
 --- a/apps/openmw/mwbase/windowmanager.hpp
 +++ b/apps/openmw/mwbase/windowmanager.hpp
 @@ -2,6 +2,7 @@
@@ -92,7 +86,7 @@ index 4c1caea..e346892 100644
  
  #include <components/sdlutil/events.hpp>
  
-@@ -59,6 +61,7 @@ namespace MWWorld
+@@ -59,6 +61,7 @@
  
  namespace MWGui
  {
@@ -100,7 +94,7 @@ index 4c1caea..e346892 100644
      class Layout;
  
      class Console;
-@@ -156,6 +159,105 @@ namespace MWBase
+@@ -156,6 +159,105 @@
  
          /// \todo investigate, if we really need to expose every single lousy UI element to the outside world
          virtual MWGui::InventoryWindow* getInventoryWindow() = 0;
@@ -206,8 +200,6 @@ index 4c1caea..e346892 100644
          virtual MWGui::CountDialog* getCountDialog() = 0;
          virtual MWGui::ConfirmationDialog* getConfirmationDialog() = 0;
          virtual MWGui::TradeWindow* getTradeWindow() = 0;
-diff --git a/apps/openmw/mwgui/companionitemmodel.cpp b/apps/openmw/mwgui/companionitemmodel.cpp
-index c438dbb..1130b88 100644
 --- a/apps/openmw/mwgui/companionitemmodel.cpp
 +++ b/apps/openmw/mwgui/companionitemmodel.cpp
 @@ -2,19 +2,30 @@
@@ -245,7 +237,7 @@ index c438dbb..1130b88 100644
  
  }
  
-@@ -27,26 +38,25 @@ namespace MWGui
+@@ -27,26 +38,25 @@
  
      MWWorld::Ptr CompanionItemModel::addItem(const ItemStack& item, size_t count, bool allowAutoEquip)
      {
@@ -282,11 +274,9 @@ index c438dbb..1130b88 100644
      }
  
      bool CompanionItemModel::hasProfit(const MWWorld::Ptr& actor)
-diff --git a/apps/openmw/mwgui/companionwindow.cpp b/apps/openmw/mwgui/companionwindow.cpp
-index 456a0a4..5750d06 100644
 --- a/apps/openmw/mwgui/companionwindow.cpp
 +++ b/apps/openmw/mwgui/companionwindow.cpp
-@@ -70,6 +70,12 @@ namespace MWGui
+@@ -70,6 +70,12 @@
          mControllerButtons.mL2 = "#{Interface:Inventory}";
      }
  
@@ -299,7 +289,7 @@ index 456a0a4..5750d06 100644
      void CompanionWindow::onItemSelected(int index)
      {
          if (mDragAndDrop->mIsOnDragAndDrop)
-@@ -122,12 +128,27 @@ namespace MWGui
+@@ -122,12 +128,27 @@
  
      void CompanionWindow::dragItem(MyGUI::Widget* /*sender*/, std::size_t count)
      {
@@ -329,7 +319,7 @@ index 456a0a4..5750d06 100644
      }
  
      void CompanionWindow::onBackgroundSelected()
-@@ -192,6 +213,9 @@ namespace MWGui
+@@ -192,6 +213,9 @@
  
      bool CompanionWindow::exit()
      {
@@ -339,8 +329,6 @@ index 456a0a4..5750d06 100644
          if (mModel && mModel->hasProfit(mPtr) && getProfit(mPtr) < 0)
          {
              std::vector<std::string> buttons;
-diff --git a/apps/openmw/mwgui/companionwindow.hpp b/apps/openmw/mwgui/companionwindow.hpp
-index 183ea20..9bd85eb 100644
 --- a/apps/openmw/mwgui/companionwindow.hpp
 +++ b/apps/openmw/mwgui/companionwindow.hpp
 @@ -1,6 +1,7 @@
@@ -351,7 +339,7 @@ index 183ea20..9bd85eb 100644
  #include "referenceinterface.hpp"
  #include "windowbase.hpp"
  
-@@ -41,7 +42,10 @@ namespace MWGui
+@@ -41,7 +42,10 @@
          void setActiveControllerWindow(bool active) override;
  
          MWGui::ItemView* getItemView() { return mItemView; }
@@ -362,11 +350,9 @@ index 183ea20..9bd85eb 100644
  
      private:
          ItemView* mItemView;
-diff --git a/apps/openmw/mwgui/container.cpp b/apps/openmw/mwgui/container.cpp
-index eb1689e..36b8ca3 100644
 --- a/apps/openmw/mwgui/container.cpp
 +++ b/apps/openmw/mwgui/container.cpp
-@@ -116,6 +116,17 @@ namespace MWGui
+@@ -116,6 +116,17 @@
  
          const ItemStack item = mModel->getItem(mSelectedItem);
  
@@ -384,7 +370,7 @@ index eb1689e..36b8ca3 100644
          if (!mModel->onTakeItem(item.mBase, static_cast<int>(count)))
              return;
  
-@@ -129,6 +140,14 @@ namespace MWGui
+@@ -129,6 +140,14 @@
  
          const ItemStack item = mModel->getItem(mSelectedItem);
  
@@ -399,7 +385,7 @@ index eb1689e..36b8ca3 100644
          if (!mModel->onTakeItem(item.mBase, static_cast<int>(count)))
              return;
  
-@@ -247,8 +266,8 @@ namespace MWGui
+@@ -247,8 +266,8 @@
              for (size_t i = 0; i < mModel->getItemCount(); ++i)
              {
                  const ItemStack& item = mModel->getItem(static_cast<ItemModel::ModelIndex>(i));
@@ -410,7 +396,7 @@ index eb1689e..36b8ca3 100644
  
                  invStore.unequipItem(item.mBase);
              }
-@@ -268,10 +287,15 @@ namespace MWGui
+@@ -268,10 +287,15 @@
  
              const ItemStack item = mModel->getItem(static_cast<ItemModel::ModelIndex>(i));
  
@@ -427,11 +413,9 @@ index eb1689e..36b8ca3 100644
          }
  
          MWBase::Environment::get().getWindowManager()->removeGuiMode(GM_Container);
-diff --git a/apps/openmw/mwgui/container.hpp b/apps/openmw/mwgui/container.hpp
-index 7f30e02..16bdae1 100644
 --- a/apps/openmw/mwgui/container.hpp
 +++ b/apps/openmw/mwgui/container.hpp
-@@ -50,7 +50,9 @@ namespace MWGui
+@@ -50,7 +50,9 @@
          void setActiveControllerWindow(bool active) override;
  
          MWGui::ItemView* getItemView() { return mItemView; }
@@ -441,11 +425,9 @@ index 7f30e02..16bdae1 100644
  
      private:
          Misc::NotNullPtr<DragAndDrop> mDragAndDrop;
-diff --git a/apps/openmw/mwgui/containeritemmodel.hpp b/apps/openmw/mwgui/containeritemmodel.hpp
-index 08ab7e7..41b95c0 100644
 --- a/apps/openmw/mwgui/containeritemmodel.hpp
 +++ b/apps/openmw/mwgui/containeritemmodel.hpp
-@@ -35,6 +35,10 @@ namespace MWGui
+@@ -35,6 +35,10 @@
          void update() override;
  
          bool usesContainer(const MWWorld::Ptr& container) override;
@@ -456,8 +438,6 @@ index 08ab7e7..41b95c0 100644
  
      protected:
          MWWorld::Ptr addItem(const ItemStack& item, size_t count, bool allowAutoEquip = true) override;
-diff --git a/apps/openmw/mwgui/draganddrop.cpp b/apps/openmw/mwgui/draganddrop.cpp
-index 6e41d47..e40ce9e 100644
 --- a/apps/openmw/mwgui/draganddrop.cpp
 +++ b/apps/openmw/mwgui/draganddrop.cpp
 @@ -1,22 +1,59 @@
@@ -520,7 +500,7 @@ index 6e41d47..e40ce9e 100644
  
      DragAndDrop::DragAndDrop()
          : mIsOnDragAndDrop(false)
-@@ -28,25 +65,61 @@ namespace MWGui
+@@ -28,25 +65,61 @@
      {
      }
  
@@ -589,7 +569,7 @@ index 6e41d47..e40ce9e 100644
              ItemModel::ModelIndex newIndex = -1;
              for (size_t i = 0; i < playerModel->getItemCount(); ++i)
              {
-@@ -56,12 +129,20 @@ namespace MWGui
+@@ -56,12 +129,20 @@
                      break;
                  }
              }
@@ -613,7 +593,7 @@ index 6e41d47..e40ce9e 100644
          }
  
          if (playSound)
-@@ -92,43 +173,51 @@ namespace MWGui
+@@ -92,43 +173,51 @@
          MWBase::Environment::get().getWindowManager()->setDragDrop(true);
  
          mIsOnDragAndDrop = true;
@@ -683,7 +663,7 @@ index 6e41d47..e40ce9e 100644
      }
  
      void DragAndDrop::update()
-@@ -161,21 +250,100 @@ namespace MWGui
+@@ -161,21 +250,100 @@
              return;
          }
  
@@ -789,7 +769,7 @@ index 6e41d47..e40ce9e 100644
          // since mSourceView doesn't get updated in drag()
          MWBase::Environment::get().getWindowManager()->getInventoryWindow()->updateItemView();
  
-@@ -184,8 +352,1039 @@ namespace MWGui
+@@ -184,8 +352,1039 @@
              MyGUI::Gui::getInstance().destroyWidget(mDraggedWidget);
              mDraggedWidget = nullptr;
          }
@@ -1829,8 +1809,6 @@ index 6e41d47..e40ce9e 100644
      }
  
  }
-diff --git a/apps/openmw/mwgui/draganddrop.hpp b/apps/openmw/mwgui/draganddrop.hpp
-index 5879d1f..f54f2c7 100644
 --- a/apps/openmw/mwgui/draganddrop.hpp
 +++ b/apps/openmw/mwgui/draganddrop.hpp
 @@ -5,6 +5,11 @@
@@ -1845,7 +1823,7 @@ index 5879d1f..f54f2c7 100644
  
  namespace MyGUI
  {
-@@ -22,6 +27,8 @@ namespace MWGui
+@@ -22,6 +27,8 @@
      public:
          bool mIsOnDragAndDrop;
          ItemWidget* mDraggedWidget;
@@ -1854,7 +1832,7 @@ index 5879d1f..f54f2c7 100644
          ItemModel* mSourceModel;
          ItemView* mSourceView;
          SortFilterItemModel* mSourceSortModel;
-@@ -30,17 +37,150 @@ namespace MWGui
+@@ -30,17 +37,150 @@
  
          DragAndDrop();
  
@@ -2007,11 +1985,9 @@ index 5879d1f..f54f2c7 100644
      };
  
  }
-diff --git a/apps/openmw/mwgui/inventoryitemmodel.hpp b/apps/openmw/mwgui/inventoryitemmodel.hpp
-index 636d3be..7eac7e8 100644
 --- a/apps/openmw/mwgui/inventoryitemmodel.hpp
 +++ b/apps/openmw/mwgui/inventoryitemmodel.hpp
-@@ -24,6 +24,7 @@ namespace MWGui
+@@ -24,6 +24,7 @@
          void update() override;
  
          bool usesContainer(const MWWorld::Ptr& container) override;
@@ -2019,8 +1995,6 @@ index 636d3be..7eac7e8 100644
  
      protected:
          MWWorld::Ptr addItem(const ItemStack& item, size_t count, bool allowAutoEquip = true) override;
-diff --git a/apps/openmw/mwgui/inventorywindow.cpp b/apps/openmw/mwgui/inventorywindow.cpp
-index 5553d63..8b2f7b7 100644
 --- a/apps/openmw/mwgui/inventorywindow.cpp
 +++ b/apps/openmw/mwgui/inventorywindow.cpp
 @@ -1,5 +1,6 @@
@@ -2062,7 +2036,7 @@ index 5553d63..8b2f7b7 100644
      bool isRightHandWeapon(const MWWorld::Ptr& item)
      {
          if (item.getClass().getType() != ESM::Weapon::sRecordId)
-@@ -156,7 +175,14 @@ namespace MWGui
+@@ -156,7 +175,14 @@
          adjustPanes();
      }
  
@@ -2078,7 +2052,7 @@ index 5553d63..8b2f7b7 100644
  
      void InventoryWindow::adjustPanes()
      {
-@@ -190,6 +216,12 @@ namespace MWGui
+@@ -190,6 +216,12 @@
          mFilterMagic->setStateSelected(false);
          mFilterMisc->setStateSelected(false);
  
@@ -2091,7 +2065,7 @@ index 5553d63..8b2f7b7 100644
          mPreview->updatePtr(mPtr);
          mPreview->rebuild();
          mPreview->update();
-@@ -205,6 +237,21 @@ namespace MWGui
+@@ -205,6 +237,21 @@
  
      void InventoryWindow::clear()
      {
@@ -2113,7 +2087,7 @@ index 5553d63..8b2f7b7 100644
          mPtr = MWWorld::Ptr();
          mTradeModel = nullptr;
          mSortModel = nullptr;
-@@ -232,6 +279,8 @@ namespace MWGui
+@@ -232,6 +279,8 @@
  
      void InventoryWindow::setGuiMode(GuiMode mode)
      {
@@ -2122,7 +2096,7 @@ index 5553d63..8b2f7b7 100644
          if (Settings::gui().mControllerMenus && mGuiMode == mode && isVisible())
              return;
  
-@@ -292,6 +341,8 @@ namespace MWGui
+@@ -292,6 +341,8 @@
          }
  
          const ItemStack& item = mTradeModel->getItem(index);
@@ -2131,7 +2105,7 @@ index 5553d63..8b2f7b7 100644
          const ESM::RefId& sound = item.mBase.getClass().getDownSoundId(item.mBase);
  
          MWWorld::Ptr object = item.mBase;
-@@ -416,12 +467,33 @@ namespace MWGui
+@@ -416,12 +467,33 @@
      void InventoryWindow::dragItem(MyGUI::Widget* /*sender*/, std::size_t count)
      {
          ensureSelectedItemUnequipped(static_cast<int>(count));
@@ -2167,7 +2141,7 @@ index 5553d63..8b2f7b7 100644
          ensureSelectedItemUnequipped(static_cast<int>(count));
          mItemTransfer->apply(mTradeModel->getItem(mSelectedItem), count, *mItemView);
          notifyContentChanged();
-@@ -429,6 +501,28 @@ namespace MWGui
+@@ -429,6 +501,28 @@
  
      void InventoryWindow::sellItem(MyGUI::Widget* /*sender*/, std::size_t count)
      {
@@ -2196,7 +2170,7 @@ index 5553d63..8b2f7b7 100644
          ensureSelectedItemUnequipped(static_cast<int>(count));
          const ItemStack& item = mTradeModel->getItem(mSelectedItem);
          const ESM::RefId& sound = item.mBase.getClass().getUpSoundId(item.mBase);
-@@ -468,8 +562,10 @@ namespace MWGui
+@@ -468,8 +562,10 @@
      {
          const ItemStack& item = mTradeModel->getItem(mSelectedItem);
          ensureSelectedItemUnequipped(static_cast<int>(count));
@@ -2209,7 +2183,7 @@ index 5553d63..8b2f7b7 100644
          notifyContentChanged();
  
          const bool wasEquipped = item.mType == ItemStack::Type_Equipped;
-@@ -702,20 +798,101 @@ namespace MWGui
+@@ -702,20 +798,101 @@
          // else: will be updated in open()
      }
  
@@ -2321,7 +2295,7 @@ index 5553d63..8b2f7b7 100644
          }
          else
          {
-@@ -771,6 +948,7 @@ namespace MWGui
+@@ -771,6 +948,7 @@
  
      void InventoryWindow::onFrame(float dt)
      {
@@ -2329,7 +2303,7 @@ index 5553d63..8b2f7b7 100644
          updateEncumbranceBar();
  
          if (mUpdateNextFrame)
-@@ -792,12 +970,248 @@ namespace MWGui
+@@ -792,12 +970,248 @@
  
      void InventoryWindow::setTrading(bool trading)
      {
@@ -2578,7 +2552,7 @@ index 5553d63..8b2f7b7 100644
  
          updateArmorRating();
      }
-@@ -873,7 +1287,7 @@ namespace MWGui
+@@ -873,7 +1287,7 @@
              throw std::runtime_error("Added item not found");
  
          if (mDragAndDrop->mIsOnDragAndDrop)
@@ -2587,7 +2561,7 @@ index 5553d63..8b2f7b7 100644
  
          if (MyGUI::InputManager::getInstance().isAltPressed())
          {
-@@ -883,7 +1297,7 @@ namespace MWGui
+@@ -883,7 +1297,7 @@
          }
          else
          {
@@ -2596,7 +2570,7 @@ index 5553d63..8b2f7b7 100644
          }
  
          MWBase::Environment::get().getWindowManager()->updateSpellWindow();
-@@ -952,6 +1366,8 @@ namespace MWGui
+@@ -952,6 +1366,8 @@
      void InventoryWindow::rebuildAvatar()
      {
          mPreview->rebuild();
@@ -2605,7 +2579,7 @@ index 5553d63..8b2f7b7 100644
      }
  
      void InventoryWindow::onInventoryUpdate(const MWWorld::Ptr& ptr)
-@@ -1126,4 +1542,1124 @@ namespace MWGui
+@@ -1126,4 +1542,1124 @@
          mItemView->setActiveControllerWindow(active);
          WindowBase::setActiveControllerWindow(active);
      }
@@ -3730,8 +3704,6 @@ index 5553d63..8b2f7b7 100644
 +    }
 +
  }
-diff --git a/apps/openmw/mwgui/inventorywindow.hpp b/apps/openmw/mwgui/inventorywindow.hpp
-index c4c9ce2..f456ce4 100644
 --- a/apps/openmw/mwgui/inventorywindow.hpp
 +++ b/apps/openmw/mwgui/inventorywindow.hpp
 @@ -10,13 +10,26 @@
@@ -3761,7 +3733,7 @@ index c4c9ce2..f456ce4 100644
  namespace MWGui
  {
      namespace Widgets
-@@ -44,11 +57,186 @@ namespace MWGui
+@@ -44,11 +57,188 @@
          /// start trading, disables item drag&drop
          void setTrading(bool trading);
  
@@ -3784,6 +3756,7 @@ index c4c9ce2..f456ce4 100644
 +            MWWorld::Ptr mTarget;
 +            std::size_t mCount = 0;
 +            bool mEquipped = false;
++            GuiMode mMode = GM_Container; // capture-time GUI context (PR3)
 +            std::uint64_t mGeneration = 0;
 +            // Capture-token authorisation (PR3 defect 2): the monotonically
 +            // unique token issued by registerLuaInventoryCapture, plus the
@@ -3807,6 +3780,7 @@ index c4c9ce2..f456ce4 100644
 +            std::uint64_t mSessionId = 0;
 +            MWWorld::Ptr mMerchant;
 +        };
++        void setLuaInventoryCapture(bool enabled);
 +        bool registerLuaInventoryCapture(LuaClickOwner owner, std::uint64_t& token);
 +        bool releaseLuaInventoryCapture(std::uint64_t token, LuaClickOwner owner);
 +        bool ownsLuaInventoryCapture(std::uint64_t token);
@@ -3948,7 +3922,7 @@ index c4c9ce2..f456ce4 100644
  
          void rebuildAvatar();
  
-@@ -113,11 +301,65 @@ namespace MWGui
+@@ -113,11 +303,65 @@
          int mLastXSize;
          int mLastYSize;
  
@@ -4015,7 +3989,7 @@ index c4c9ce2..f456ce4 100644
  
          void toggleMaximized();
  
-@@ -146,6 +388,9 @@ namespace MWGui
+@@ -146,6 +390,9 @@
          void onFilterChanged(MyGUI::Widget* sender);
          void onNameFilterChanged(MyGUI::EditBox* sender);
          void onAvatarClicked(MyGUI::Widget* sender);
@@ -4025,11 +3999,9 @@ index c4c9ce2..f456ce4 100644
          void onPinToggled() override;
  
          void updateEncumbranceBar();
-diff --git a/apps/openmw/mwgui/itemmodel.hpp b/apps/openmw/mwgui/itemmodel.hpp
-index dd094e8..b62e2a1 100644
 --- a/apps/openmw/mwgui/itemmodel.hpp
 +++ b/apps/openmw/mwgui/itemmodel.hpp
-@@ -73,6 +73,7 @@ namespace MWGui
+@@ -73,6 +73,7 @@
          virtual bool onTakeItem(const MWWorld::Ptr& item, int count);
  
          virtual bool usesContainer(const MWWorld::Ptr& container) = 0;
@@ -4037,7 +4009,7 @@ index dd094e8..b62e2a1 100644
  
      protected:
          virtual MWWorld::Ptr addItem(const ItemStack& item, size_t count, bool allowAutoEquip = true) = 0;
-@@ -108,6 +109,10 @@ namespace MWGui
+@@ -108,6 +109,10 @@
          ModelIndex mapFromSource(ModelIndex index);
  
          bool usesContainer(const MWWorld::Ptr& container) override;
@@ -4048,11 +4020,9 @@ index dd094e8..b62e2a1 100644
  
      protected:
          MWWorld::Ptr addItem(const ItemStack& item, size_t count, bool allowAutoEquip = true) override;
-diff --git a/apps/openmw/mwgui/tradeitemmodel.cpp b/apps/openmw/mwgui/tradeitemmodel.cpp
-index d4af1dc..311535d 100644
 --- a/apps/openmw/mwgui/tradeitemmodel.cpp
 +++ b/apps/openmw/mwgui/tradeitemmodel.cpp
-@@ -143,6 +143,39 @@ namespace MWGui
+@@ -143,6 +143,39 @@
          return mBorrowedToUs;
      }
  
@@ -4092,11 +4062,9 @@ index d4af1dc..311535d 100644
      void TradeItemModel::transferItems()
      {
          for (ItemStack& itemStack : mBorrowedToUs)
-diff --git a/apps/openmw/mwgui/tradeitemmodel.hpp b/apps/openmw/mwgui/tradeitemmodel.hpp
-index 856f335..c206a87 100644
 --- a/apps/openmw/mwgui/tradeitemmodel.hpp
 +++ b/apps/openmw/mwgui/tradeitemmodel.hpp
-@@ -44,6 +44,16 @@ namespace MWGui
+@@ -44,6 +44,16 @@
          void adjustEncumbrance(float& encumbrance);
  
          const std::vector<ItemStack> getItemsBorrowedToUs() const;
@@ -4113,11 +4081,9 @@ index 856f335..c206a87 100644
  
      private:
          void borrowImpl(const ItemStack& item, std::vector<ItemStack>& out);
-diff --git a/apps/openmw/mwgui/tradewindow.cpp b/apps/openmw/mwgui/tradewindow.cpp
-index 93d5abb..30c55df 100644
 --- a/apps/openmw/mwgui/tradewindow.cpp
 +++ b/apps/openmw/mwgui/tradewindow.cpp
-@@ -385,8 +385,10 @@ namespace MWGui
+@@ -385,8 +385,10 @@
          onOfferButtonClicked(mOfferButton);
      }
  
@@ -4129,7 +4095,7 @@ index 93d5abb..30c55df 100644
          TradeItemModel* playerItemModel
              = MWBase::Environment::get().getWindowManager()->getInventoryWindow()->getTradeModel();
  
-@@ -403,7 +405,8 @@ namespace MWGui
+@@ -403,7 +405,8 @@
          {
              // user notification
              MWBase::Environment::get().getWindowManager()->messageBox("#{sBarterDialog11}");
@@ -4139,7 +4105,7 @@ index 93d5abb..30c55df 100644
          }
  
          MWWorld::Ptr player = MWMechanics::getPlayer();
-@@ -414,7 +417,8 @@ namespace MWGui
+@@ -414,7 +417,8 @@
          {
              // user notification
              MWBase::Environment::get().getWindowManager()->messageBox("#{sBarterDialog1}");
@@ -4149,7 +4115,7 @@ index 93d5abb..30c55df 100644
          }
  
          // check if the merchant can afford this
-@@ -422,7 +426,8 @@ namespace MWGui
+@@ -422,7 +426,8 @@
          {
              // user notification
              MWBase::Environment::get().getWindowManager()->messageBox("#{sBarterDialog2}");
@@ -4159,7 +4125,7 @@ index 93d5abb..30c55df 100644
          }
  
          // check if the player is attempting to sell back an item stolen from this actor
-@@ -440,11 +445,15 @@ namespace MWGui
+@@ -440,11 +445,15 @@
  
                  onCancelButtonClicked(mCancelButton);
                  MWBase::Environment::get().getWindowManager()->exitCurrentGuiMode();
@@ -4176,7 +4142,7 @@ index 93d5abb..30c55df 100644
  
          // apply disposition change if merchant is NPC
          if (mPtr.getClass().isNpc())
-@@ -459,7 +468,8 @@ namespace MWGui
+@@ -459,7 +468,8 @@
          if (!offerAccepted)
          {
              MWBase::Environment::get().getWindowManager()->messageBox("#{sNotifyMessage9}");
@@ -4186,7 +4152,7 @@ index 93d5abb..30c55df 100644
          }
  
          // make the item transfer
-@@ -467,6 +477,7 @@ namespace MWGui
+@@ -467,6 +477,7 @@
          playerItemModel->transferItems();
  
          // transfer the gold
@@ -4194,7 +4160,7 @@ index 93d5abb..30c55df 100644
          if (mCurrentBalance != 0)
          {
              addOrRemoveGold(mCurrentBalance, player);
-@@ -478,6 +489,15 @@ namespace MWGui
+@@ -478,6 +489,15 @@
  
          MWBase::Environment::get().getWindowManager()->playSound(ESM::RefId::stringRefId("Item Gold Up"));
          MWBase::Environment::get().getWindowManager()->removeGuiMode(GM_Barter);
@@ -4210,8 +4176,6 @@ index 93d5abb..30c55df 100644
      }
  
      void TradeWindow::onAccept(MyGUI::EditBox* sender)
-diff --git a/apps/openmw/mwgui/tradewindow.hpp b/apps/openmw/mwgui/tradewindow.hpp
-index 3322f4c..ac83437 100644
 --- a/apps/openmw/mwgui/tradewindow.hpp
 +++ b/apps/openmw/mwgui/tradewindow.hpp
 @@ -1,6 +1,8 @@
@@ -4223,7 +4187,7 @@ index 3322f4c..ac83437 100644
  #include "referenceinterface.hpp"
  #include "windowbase.hpp"
  
-@@ -26,6 +28,7 @@ namespace MWGui
+@@ -26,6 +28,7 @@
          TradeWindow();
  
          void setPtr(const MWWorld::Ptr& actor) override;
@@ -4231,7 +4195,7 @@ index 3322f4c..ac83437 100644
  
          void onClose() override;
          void onFrame(float dt) override;
-@@ -45,6 +48,28 @@ namespace MWGui
+@@ -45,6 +48,28 @@
          EventHandle_TradeDone eventTradeDone;
  
          std::string_view getWindowIdForLua() const override { return "Trade"; }
@@ -4260,8 +4224,6 @@ index 3322f4c..ac83437 100644
  
          bool onControllerButtonEvent(const SDL_ControllerButtonEvent& arg) override;
          void setActiveControllerWindow(bool active) override;
-diff --git a/apps/openmw/mwgui/windowmanagerimp.cpp b/apps/openmw/mwgui/windowmanagerimp.cpp
-index 2c27ece..6500b37 100644
 --- a/apps/openmw/mwgui/windowmanagerimp.cpp
 +++ b/apps/openmw/mwgui/windowmanagerimp.cpp
 @@ -118,6 +118,7 @@
@@ -4272,7 +4234,7 @@ index 2c27ece..6500b37 100644
  #include "settingswindow.hpp"
  #include "spellbuyingwindow.hpp"
  #include "spellview.hpp"
-@@ -190,6 +191,7 @@ namespace MWGui
+@@ -190,6 +191,7 @@
          , mPostProcessorHud(nullptr)
          , mJailScreen(nullptr)
          , mContainerWindow(nullptr)
@@ -4280,7 +4242,7 @@ index 2c27ece..6500b37 100644
          , mControllerButtonsOverlay(nullptr)
          , mInventoryTabsOverlay(nullptr)
          , mTranslationDataStorage(translationDataStorage)
-@@ -471,6 +473,7 @@ namespace MWGui
+@@ -471,6 +473,7 @@
  
          auto companionWindow
              = std::make_unique<CompanionWindow>(*mDragAndDrop, *mItemTransfer, mMessageBoxManager.get());
@@ -4288,7 +4250,7 @@ index 2c27ece..6500b37 100644
          trackWindow(companionWindow.get(), makeCompanionWindowSettingValues());
          mGuiModeStates[GM_Companion] = GuiModeState({ mInventoryWindow, companionWindow.get() });
          mWindows.push_back(std::move(companionWindow));
-@@ -763,7 +766,9 @@ namespace MWGui
+@@ -763,7 +766,9 @@
      {
          if (mDragAndDrop && mDragAndDrop->mIsOnDragAndDrop)
          {
@@ -4299,7 +4261,7 @@ index 2c27ece..6500b37 100644
              return;
          }
  
-@@ -1421,6 +1426,31 @@ namespace MWGui
+@@ -1421,6 +1426,31 @@
          if (mode == GM_Inventory && mAllowed == GW_None)
              return;
  
@@ -4331,7 +4293,7 @@ index 2c27ece..6500b37 100644
          if (mGuiModes.empty() || mGuiModes.back() != mode)
          {
              // If this mode already exists somewhere in the stack, just bring it to the front.
-@@ -1452,6 +1482,13 @@ namespace MWGui
+@@ -1452,6 +1482,13 @@
              throw;
          }
  
@@ -4345,7 +4307,7 @@ index 2c27ece..6500b37 100644
          mKeyboardNavigation->restoreFocus(mode);
  
          updateVisible();
-@@ -1474,6 +1511,39 @@ namespace MWGui
+@@ -1474,6 +1511,39 @@
          }
      }
  
@@ -4385,7 +4347,7 @@ index 2c27ece..6500b37 100644
      void WindowManager::setCullMask(uint32_t mask)
      {
          mViewer->getCamera()->setCullMask(mask);
-@@ -1493,7 +1563,8 @@ namespace MWGui
+@@ -1493,7 +1563,8 @@
      {
          if (mDragAndDrop && mDragAndDrop->mIsOnDragAndDrop)
          {
@@ -4395,7 +4357,7 @@ index 2c27ece..6500b37 100644
          }
  
          if (!mGuiModes.empty())
-@@ -1548,6 +1619,10 @@ namespace MWGui
+@@ -1548,6 +1619,10 @@
              return;
          }
  
@@ -4406,7 +4368,7 @@ index 2c27ece..6500b37 100644
          std::vector<GuiMode>::iterator it = mGuiModes.begin();
          while (it != mGuiModes.end())
          {
-@@ -1667,6 +1742,302 @@ namespace MWGui
+@@ -1667,6 +1742,302 @@
      {
          return mGuiModeStates[mode].mWindows;
      }
@@ -4709,7 +4671,7 @@ index 2c27ece..6500b37 100644
      MWGui::InventoryWindow* WindowManager::getInventoryWindow()
      {
          return mInventoryWindow;
-@@ -2057,6 +2428,11 @@ namespace MWGui
+@@ -2057,6 +2428,11 @@
  
      void WindowManager::clear()
      {
@@ -4721,7 +4683,7 @@ index 2c27ece..6500b37 100644
          mPlayerBounty = -1;
  
          for (const auto& window : mWindows)
-@@ -2812,3 +3188,24 @@ namespace MWGui
+@@ -2812,3 +3188,24 @@
              window->onInventoryUpdate(ptr);
      }
  }
@@ -4746,11 +4708,9 @@ index 2c27ece..6500b37 100644
 +        return mCompanionWindow->getProfitForLua(hasProfit);
 +    }
 +}
-diff --git a/apps/openmw/mwgui/windowmanagerimp.hpp b/apps/openmw/mwgui/windowmanagerimp.hpp
-index 10b9400..44cd3a5 100644
 --- a/apps/openmw/mwgui/windowmanagerimp.hpp
 +++ b/apps/openmw/mwgui/windowmanagerimp.hpp
-@@ -184,12 +184,25 @@ namespace MWGui
+@@ -184,12 +184,25 @@
  
          /// \todo investigate, if we really need to expose every single lousy UI element to the outside world
          MWGui::InventoryWindow* getInventoryWindow() override;
@@ -4776,7 +4736,7 @@ index 10b9400..44cd3a5 100644
  
          /// Make the player use an item, while updating GUI state accordingly
          void useItem(const MWWorld::Ptr& item, bool bypassBeastRestrictions = false) override;
-@@ -462,7 +475,14 @@ namespace MWGui
+@@ -462,7 +475,14 @@
          InventoryWindow* mInventoryWindow;
          ScrollWindow* mScrollWindow;
          BookWindow* mBookWindow;
@@ -4791,7 +4751,7 @@ index 10b9400..44cd3a5 100644
          TradeWindow* mTradeWindow;
          SettingsWindow* mSettingsWindow;
          ConfirmationDialog* mConfirmationDialog;
-@@ -481,6 +501,7 @@ namespace MWGui
+@@ -481,6 +501,7 @@
          PostProcessorHud* mPostProcessorHud;
          JailScreen* mJailScreen;
          ContainerWindow* mContainerWindow;
@@ -4799,245 +4759,6 @@ index 10b9400..44cd3a5 100644
          ControllerButtonsOverlay* mControllerButtonsOverlay;
          InventoryTabsOverlay* mInventoryTabsOverlay;
  
-diff --git a/apps/openmw/mwlua/ieconclusive.hpp b/apps/openmw/mwlua/ieconclusive.hpp
-new file mode 100644
-index 0000000..a40fbdb
---- /dev/null
-+++ b/apps/openmw/mwlua/ieconclusive.hpp
-@@ -0,0 +1,231 @@
-+#ifndef OPENMW_MWLUA_IECONCLUSIVE_H
-+#define OPENMW_MWLUA_IECONCLUSIVE_H
-+
-+// IE conclusive layer (API revision 174): header-only pure logic,
-+// thin hooks in uibindings.cpp. No hooks, timers, settings or save
-+// data are created by including this header or by modules being
-+// off: all state below is created lazily on the first conclusive
-+// Lua call and lives only for the session. Nothing here writes
-+// save records; holdings stay authoritative in the engine save.
-+//
-+// Parity contract: additions are new Lua names only. Existing
-+// bindings, vanilla behaviour, saves and mods are untouched when
-+// no conclusive call is made.
-+
-+#include <cmath>
-+#include <cstddef>
-+#include <cstdint>
-+#include <string>
-+#include <string_view>
-+#include <unordered_map>
-+#include <utility>
-+#include <vector>
-+
-+namespace MWLua::IEConclusive
-+{
-+    inline constexpr int sApiRevision = 174;
-+    inline constexpr std::size_t sMaxTransactionLegs = 8;
-+    inline constexpr std::size_t sMaxItemsPerLeg = 256;
-+    inline constexpr std::size_t sMaxLiveQuotes = 64;
-+    // Terminal tombstones: key+fingerprint+outcome retained so a
-+    // same-key replay returns the original result and moves
-+    // nothing. Bounded fail-closed: live+terminal quotes may not
-+    // exceed this; new quotes then refuse
-+    // 'tombstone-quota-exceeded' instead of pruning silently.
-+    // Session-only in engine (no save hook in present subset);
-+    // Lua module 21 journals outcomes in a CRC save chunk.
-+    inline constexpr std::size_t sMaxTombstones = 512;
-+    inline constexpr std::size_t sMaxLedgerEntries = 512;
-+    inline constexpr std::size_t sMaxVetoHandlersPerEvent = 64;
-+    inline constexpr std::size_t sMaxIdentityEntries = 4096;
-+    inline constexpr std::size_t sMaxMetadataKeysPerObject = 32;
-+    inline constexpr std::size_t sMaxMetadataValueLength = 256;
-+    inline constexpr std::size_t sMaxVirtualInventories = 128;
-+    inline constexpr std::uint64_t sMaxExactInteger = 9007199254740991ULL; // 2^53-1
-+
-+    // Reject NaN, infinities, fractions and overflow before any
-+    // mutation. Lua numbers are doubles; counts/gold/generations
-+    // must be exact integers in [lo, hi].
-+    inline bool validExactInt(double v, double lo, double hi)
-+    {
-+        return std::isfinite(v) && v >= lo && v <= hi && v == std::floor(v);
-+    }
-+    inline bool validCount(double v)
-+    {
-+        return validExactInt(v, 1, 2147483647.0);
-+    }
-+    inline bool validGeneration(double v)
-+    {
-+        return validExactInt(v, 1, static_cast<double>(sMaxExactInteger));
-+    }
-+    // Checked addition for count totals; false on overflow.
-+    inline bool addCounts(std::uint64_t& total, std::uint64_t add)
-+    {
-+        if (add > sMaxExactInteger || total > sMaxExactInteger - add)
-+            return false;
-+        total += add;
-+        return true;
-+    }
-+
-+    // CRC-32 (IEEE) for frozen payloads and save chunks. Same
-+    // polynomial as the Lua conclusive module; cross-checked in
-+    // tests (crc32("123456789") == 0xCBF43926).
-+    inline std::uint32_t crc32(std::string_view data)
-+    {
-+        std::uint32_t crc = 0xFFFFFFFFu;
-+        for (const unsigned char ch : data)
-+        {
-+            crc ^= ch;
-+            for (int i = 0; i < 8; ++i)
-+                crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
-+        }
-+        return crc ^ 0xFFFFFFFFu;
-+    }
-+
-+    // Conservation ledger: every conclusive transaction records
-+    // quoted/moved/rolled-back counts. Mint and burn are always
-+    // zero for transfers; any non-zero discrepancy is a defect
-+    // surfaced to Lua, never silently absorbed.
-+    struct LedgerEntry
-+    {
-+        std::uint64_t mSequence = 0;
-+        std::string mKind; // quote|commit|abort|rollback|partial-rollback|veto|exception
-+        std::string mIdempotencyKey;
-+        std::uint64_t mQuotedCount = 0;
-+        std::uint64_t mMovedCount = 0;
-+        std::uint64_t mRolledBackCount = 0;
-+        std::int64_t mDiscrepancy = 0; // moved - rolledBack - committed; 0 unless partial
-+    };
-+
-+    struct Ledger
-+    {
-+        std::vector<LedgerEntry> mEntries;
-+        std::uint64_t mNextSequence = 1;
-+        std::uint64_t mTotalQuoted = 0;
-+        std::uint64_t mTotalMoved = 0;
-+        std::uint64_t mTotalRolledBack = 0;
-+        std::int64_t mTotalDiscrepancy = 0;
-+
-+        void record(std::string kind, std::string key, std::uint64_t quoted, std::uint64_t moved,
-+            std::uint64_t rolledBack, std::int64_t discrepancy)
-+        {
-+            LedgerEntry entry;
-+            entry.mSequence = mNextSequence++;
-+            entry.mKind = std::move(kind);
-+            entry.mIdempotencyKey = std::move(key);
-+            entry.mQuotedCount = quoted;
-+            entry.mMovedCount = moved;
-+            entry.mRolledBackCount = rolledBack;
-+            entry.mDiscrepancy = discrepancy;
-+            mEntries.push_back(std::move(entry));
-+            if (mEntries.size() > sMaxLedgerEntries)
-+                mEntries.erase(mEntries.begin(),
-+                    mEntries.begin() + static_cast<std::ptrdiff_t>(mEntries.size() - sMaxLedgerEntries));
-+            mTotalQuoted += quoted;
-+            mTotalMoved += moved;
-+            mTotalRolledBack += rolledBack;
-+            mTotalDiscrepancy += discrepancy;
-+        }
-+    };
-+
-+    // Transaction lifecycle with double-submit fencing and ABA
-+    // protection: a quote id is (epoch, sequence) and is never
-+    // reused within a session; executing/aborting a terminal or
-+    // stale-epoch quote refuses with a typed reason.
-+    enum class QuoteState
-+    {
-+        Quoted,
-+        Reserved, // execute claimed before veto callbacks run
-+        Executing,
-+        Committed,
-+        Aborted,
-+        Vetoed,
-+        PartialRollback,
-+    };
-+
-+    inline bool isTerminal(QuoteState state)
-+    {
-+        return state == QuoteState::Committed || state == QuoteState::Aborted
-+            || state == QuoteState::Vetoed || state == QuoteState::PartialRollback;
-+    }
-+
-+    inline const char* quoteStateName(QuoteState state)
-+    {
-+        switch (state)
-+        {
-+            case QuoteState::Quoted: return "quoted";
-+            case QuoteState::Reserved: return "reserved";
-+            case QuoteState::Executing: return "executing";
-+            case QuoteState::Committed: return "committed";
-+            case QuoteState::Aborted: return "aborted";
-+            case QuoteState::Vetoed: return "vetoed";
-+            case QuoteState::PartialRollback: return "partial-rollback";
-+        }
-+        return "unknown";
-+    }
-+
-+    // Versioned capability registry. Status is honest: real =
-+    // binding behind flag; flag-only = behaviour is Lua/engine
-+    // fit; cut = present but do-not-use without explicit Jack
-+    // un-cut; blocked = no binding, exact absent file in docs.
-+    struct CapabilityInfo
-+    {
-+        std::string_view mName;
-+        int mVersion;
-+        std::string_view mStatus; // real|flag-only|cut|blocked
-+    };
-+
-+    inline const std::vector<CapabilityInfo>& capabilityRegistry()
-+    {
-+        static const std::vector<CapabilityInfo> registry{
-+            { "surfaces", 1, "real" }, { "drag", 1, "real" }, { "transfer", 1, "real" },
-+            { "barter", 1, "real" }, { "equip", 1, "real" }, { "preview", 1, "real" },
-+            { "clickCapture", 1, "real" }, { "cursorPositionUi", 1, "real" },
-+            { "dragIcon", 1, "real" }, { "quickKeys", 1, "real" },
-+            { "serviceSurfaces", 1, "real" }, { "companionProfit", 1, "real" },
-+            { "heldFirstSwap", 1, "flag-only" }, { "headerSortPress", 1, "flag-only" },
-+            { "bookFit90", 1, "flag-only" }, { "hotbarUseEquip", 1, "real" },
-+            { "outfitsEquipItems", 1, "real" }, { "bagsTransfer", 1, "real" },
-+            { "shopsBarterSession", 1, "real" }, { "banksTransfer", 1, "real" },
-+            { "craftingCheckTransfer", 1, "real" }, { "borrowAdjust", 1, "real" },
-+            { "dollRect", 1, "real" }, { "paperdollPreview", 1, "real" },
-+            { "mannequinPreview", 1, "real" },
-+            // Cut families: present in engine, inert, unused by
-+            // packages. Un-cut is per family, explicit, recorded.
-+            { "vanillaItemFilter", 1, "cut" }, { "audioSound", 1, "cut" },
-+            { "fog", 1, "cut" }, { "weather", 1, "cut" }, { "magic", 1, "cut" },
-+            { "mapState", 1, "real" }, { "dialogueState", 1, "real" },
-+            { "journalState", 1, "real" }, { "serviceModes", 1, "real" },
-+            { "countDialog", 1, "real" }, { "equippedDrag", 1, "real" },
-+            { "controllerState", 1, "real" }, { "characterSheet", 1, "real" },
-+            { "hudState", 1, "real" }, { "quickKeyState", 1, "real" },
-+            { "windowState", 1, "real" },
-+            // Revision 174 conclusive additions (new names only).
-+            { "conclusiveRegistry", 1, "real" }, { "objectIdentity", 1, "real" },
-+            { "transactionQuote", 1, "real" }, { "vetoEvents", 1, "real" },
-+            { "virtualInventory", 1, "real" }, { "queueEpoch", 1, "real" },
-+            // Blocked: no flag is set for these in capabilities;
-+            // they appear here so contingency code can fail
-+            // closed with an exact reason instead of guessing.
-+    // Exact absent upstream files per family: ABSENT-FILES.md.
-+            { "atomicTransaction", 0, "blocked" }, { "mapMarkers", 0, "blocked" },
-+            { "journalQuest", 0, "blocked" }, { "dialogueTopics", 0, "blocked" },
-+            { "serviceOps", 0, "blocked" }, { "bookWindow", 0, "blocked" },
-+            { "quickKeyAssign", 0, "blocked" }, { "pickpocketCommit", 0, "blocked" },
-+            { "controllerFocus", 0, "blocked" }, { "npcCombat", 0, "blocked" },
-+            { "characterSheetData", 0, "blocked" }, { "countDialogCancel", 0, "blocked" },
-+            { "ownershipWrite", 0, "blocked" }, { "losDetection", 0, "blocked" },
-+        };
-+        return registry;
-+    }
-+
-+    inline const CapabilityInfo* findCapability(std::string_view name)
-+    {
-+        for (const CapabilityInfo& info : capabilityRegistry())
-+            if (info.mName == name)
-+                return &info;
-+        return nullptr;
-+    }
-+}
-+
-+#endif
-diff --git a/apps/openmw/mwlua/uibindings.cpp b/apps/openmw/mwlua/uibindings.cpp
-index ca23f4c..c8fce01 100644
 --- a/apps/openmw/mwlua/uibindings.cpp
 +++ b/apps/openmw/mwlua/uibindings.cpp
 @@ -1,5 +1,9 @@
@@ -5070,7 +4791,7 @@ index ca23f4c..c8fce01 100644
  
  #include <format>
  
-@@ -115,6 +125,570 @@ namespace MWLua
+@@ -115,6 +125,570 @@
                  [position] { MWBase::Environment::get().getInputManager()->setCursorPosition(position); });
          };
          api["getCursorPosition"] = []() { return MWBase::Environment::get().getInputManager()->getCursorPosition(); };
@@ -5641,7 +5362,7 @@ index ca23f4c..c8fce01 100644
          api["setCursorVisible"] = [luaManager = context.mLuaManager](bool visible) {
              luaManager->addAction(
                  [visible] { MWBase::Environment::get().getWindowManager()->setCursorVisible(visible); });
-@@ -473,6 +1047,3519 @@ namespace MWLua
+@@ -473,6 +1047,3519 @@
          // TODO
          // api["_showMouseCursor"] = [](bool) {};
  
@@ -9161,8 +8882,6 @@ index ca23f4c..c8fce01 100644
          return api;
      }
  
-diff --git a/apps/openmw/mwlua/worldbindings.cpp b/apps/openmw/mwlua/worldbindings.cpp
-index 0606c5f..62e2ccc 100644
 --- a/apps/openmw/mwlua/worldbindings.cpp
 +++ b/apps/openmw/mwlua/worldbindings.cpp
 @@ -1,5 +1,7 @@
@@ -9181,7 +8900,7 @@ index 0606c5f..62e2ccc 100644
  #include "../mwworld/action.hpp"
  #include "../mwworld/class.hpp"
  #include "../mwworld/datetimemanager.hpp"
-@@ -163,6 +166,15 @@ namespace MWLua
+@@ -163,6 +166,15 @@
          addWorldTimeBindings(api, context);
          addCellGetters(api, context);
          api["mwscript"] = initMWScriptBindings(context);
@@ -9197,7 +8916,7 @@ index 0606c5f..62e2ccc 100644
  
          ObjectLists* objectLists = context.mObjectLists;
          api["activeActors"] = GObjectList{ objectLists->getActorsInScene() };
-@@ -325,6 +337,157 @@ namespace MWLua
+@@ -325,6 +337,157 @@
                  "_runStandardUseAction");
          };
  
@@ -9355,11 +9074,9 @@ index 0606c5f..62e2ccc 100644
          api["vfx"] = initWorldVfxBindings(context);
  
          return LuaUtil::makeReadOnly(api);
-diff --git a/components/lua_ui/image.cpp b/components/lua_ui/image.cpp
-index c55194b..634f214 100644
 --- a/components/lua_ui/image.cpp
 +++ b/components/lua_ui/image.cpp
-@@ -44,18 +44,26 @@ namespace LuaUi
+@@ -44,18 +44,26 @@
          deleteAllItems();
          TextureResource* resource = propertyValue<TextureResource*>("resource", nullptr);
          MyGUI::IntCoord atlasCoord;
@@ -9388,7 +9105,7 @@ index c55194b..634f214 100644
          MyGUI::IntSize textureSize;
          if (texture != nullptr)
              textureSize = MyGUI::IntSize(texture->getWidth(), texture->getHeight());
-@@ -78,6 +86,19 @@ namespace LuaUi
+@@ -78,6 +86,19 @@
          // the TileRect's internal drawing area, so invoke the MyGUI hook explicitly to
          // recalculate the padded rectangle and refresh the tiled image
          mTileRect->_setAlign(widget()->getSize());
@@ -9408,11 +9125,9 @@ index c55194b..634f214 100644
      }
  
      const std::vector<std::string_view>& LuaImage::allUsedProperties() const
-diff --git a/components/lua_ui/resources.hpp b/components/lua_ui/resources.hpp
-index 54a6d39..0e68135 100644
 --- a/components/lua_ui/resources.hpp
 +++ b/components/lua_ui/resources.hpp
-@@ -18,6 +18,11 @@ namespace VFS
+@@ -18,6 +18,11 @@
      class Manager;
  }
  
@@ -9424,7 +9139,7 @@ index 54a6d39..0e68135 100644
  namespace LuaUi
  {
      struct TextureData
-@@ -25,6 +30,11 @@ namespace LuaUi
+@@ -25,6 +30,11 @@
          VFS::Path::Normalized mPath;
          osg::Vec2f mOffset;
          osg::Vec2f mSize;
@@ -9436,7 +9151,7 @@ index 54a6d39..0e68135 100644
      };
  
      // will have more/different data when automated atlasing is supported
-@@ -60,7 +70,34 @@ namespace LuaUi
+@@ -60,7 +70,34 @@
      public:
          std::shared_ptr<TextureResource> registerTexture(TextureData data)
          {
@@ -9471,7 +9186,7 @@ index 54a6d39..0e68135 100644
              list.push_back(std::make_shared<TextureResource>(std::move(data)));
              return list.back();
          }
-@@ -121,6 +158,15 @@ namespace LuaUi
+@@ -121,6 +158,15 @@
              mCursors.clear();
          }
  
@@ -9487,8 +9202,6 @@ index 54a6d39..0e68135 100644
          void clearGameResources()
          {
              mTextures.clear();
-diff --git a/files/lua_api/openmw/ui.lua b/files/lua_api/openmw/ui.lua
-index b603817..908a2f0 100644
 --- a/files/lua_api/openmw/ui.lua
 +++ b/files/lua_api/openmw/ui.lua
 @@ -26,10 +26,21 @@
@@ -9514,11 +9227,10 @@ index b603817..908a2f0 100644
  --- Set whether the mouse cursor is visible.
  -- @function [parent=#ui] setCursorVisible
  -- @param #boolean visible
-@@ -386,6 +397,107 @@
- -- @field openmw.util#Vector2 offset Offset of this resource in the texture. (0, 0) by default
+@@ -387,6 +398,107 @@
  -- @field openmw.util#Vector2 size Size of the resource in the texture. (0, 0) by default. 0 means the whole texture size is used.
  
-+---
+ ---
 +-- Drag bridge (downstream API revision 169; feature-detect these functions).
 +-- getDraggedItem(captureToken?) -> {active, item, count, generation, source, sourceKind, startedByLua, bound}
 +-- startDrag{object, item, count} -> {ok, reason, generation, count}; bound items
@@ -9619,9 +9331,10 @@ index b603817..908a2f0 100644
 +-- @param #number y
 +-- @return #table {ok, inside, name, modal, mode, layer, layerIndex, zOrder, generation, reason}
 +
- ---
++---
  -- Register a hardware cursor backed by a texture in the virtual filesystem. Use the result as a widget's `props.cursor`, or pass it to @{#(ui).setCursor} to override all widget cursors.
  -- Registering the same name again replaces the cursor in the current Lua context (MENU or PLAYER), including for existing widgets and overrides.
+ -- Cursor resources compare equal when their names and Lua contexts match.
 @@ -430,3 +542,471 @@
  -- @field #number rotation Optional clockwise rotation in radians (0 by default). The hotspot is specified in the final rotated cursor canvas - rotation does not enlarge that canvas.
  
@@ -10094,3 +9807,237 @@ index b603817..908a2f0 100644
 +-- @function [parent=#ui] cancelDragOnFocusLoss
 +--   Cancels active Lua drag by its current generation; no-op
 +--   ok when not dragging.
+--- a/apps/openmw/mwlua/ieconclusive.hpp
++++ b/apps/openmw/mwlua/ieconclusive.hpp
+@@ -0,0 +1,231 @@
++#ifndef OPENMW_MWLUA_IECONCLUSIVE_H
++#define OPENMW_MWLUA_IECONCLUSIVE_H
++
++// IE conclusive layer (API revision 174): header-only pure logic,
++// thin hooks in uibindings.cpp. No hooks, timers, settings or save
++// data are created by including this header or by modules being
++// off: all state below is created lazily on the first conclusive
++// Lua call and lives only for the session. Nothing here writes
++// save records; holdings stay authoritative in the engine save.
++//
++// Parity contract: additions are new Lua names only. Existing
++// bindings, vanilla behaviour, saves and mods are untouched when
++// no conclusive call is made.
++
++#include <cmath>
++#include <cstddef>
++#include <cstdint>
++#include <string>
++#include <string_view>
++#include <unordered_map>
++#include <utility>
++#include <vector>
++
++namespace MWLua::IEConclusive
++{
++    inline constexpr int sApiRevision = 174;
++    inline constexpr std::size_t sMaxTransactionLegs = 8;
++    inline constexpr std::size_t sMaxItemsPerLeg = 256;
++    inline constexpr std::size_t sMaxLiveQuotes = 64;
++    // Terminal tombstones: key+fingerprint+outcome retained so a
++    // same-key replay returns the original result and moves
++    // nothing. Bounded fail-closed: live+terminal quotes may not
++    // exceed this; new quotes then refuse
++    // 'tombstone-quota-exceeded' instead of pruning silently.
++    // Session-only in engine (no save hook in present subset);
++    // Lua module 21 journals outcomes in a CRC save chunk.
++    inline constexpr std::size_t sMaxTombstones = 512;
++    inline constexpr std::size_t sMaxLedgerEntries = 512;
++    inline constexpr std::size_t sMaxVetoHandlersPerEvent = 64;
++    inline constexpr std::size_t sMaxIdentityEntries = 4096;
++    inline constexpr std::size_t sMaxMetadataKeysPerObject = 32;
++    inline constexpr std::size_t sMaxMetadataValueLength = 256;
++    inline constexpr std::size_t sMaxVirtualInventories = 128;
++    inline constexpr std::uint64_t sMaxExactInteger = 9007199254740991ULL; // 2^53-1
++
++    // Reject NaN, infinities, fractions and overflow before any
++    // mutation. Lua numbers are doubles; counts/gold/generations
++    // must be exact integers in [lo, hi].
++    inline bool validExactInt(double v, double lo, double hi)
++    {
++        return std::isfinite(v) && v >= lo && v <= hi && v == std::floor(v);
++    }
++    inline bool validCount(double v)
++    {
++        return validExactInt(v, 1, 2147483647.0);
++    }
++    inline bool validGeneration(double v)
++    {
++        return validExactInt(v, 1, static_cast<double>(sMaxExactInteger));
++    }
++    // Checked addition for count totals; false on overflow.
++    inline bool addCounts(std::uint64_t& total, std::uint64_t add)
++    {
++        if (add > sMaxExactInteger || total > sMaxExactInteger - add)
++            return false;
++        total += add;
++        return true;
++    }
++
++    // CRC-32 (IEEE) for frozen payloads and save chunks. Same
++    // polynomial as the Lua conclusive module; cross-checked in
++    // tests (crc32("123456789") == 0xCBF43926).
++    inline std::uint32_t crc32(std::string_view data)
++    {
++        std::uint32_t crc = 0xFFFFFFFFu;
++        for (const unsigned char ch : data)
++        {
++            crc ^= ch;
++            for (int i = 0; i < 8; ++i)
++                crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
++        }
++        return crc ^ 0xFFFFFFFFu;
++    }
++
++    // Conservation ledger: every conclusive transaction records
++    // quoted/moved/rolled-back counts. Mint and burn are always
++    // zero for transfers; any non-zero discrepancy is a defect
++    // surfaced to Lua, never silently absorbed.
++    struct LedgerEntry
++    {
++        std::uint64_t mSequence = 0;
++        std::string mKind; // quote|commit|abort|rollback|partial-rollback|veto|exception
++        std::string mIdempotencyKey;
++        std::uint64_t mQuotedCount = 0;
++        std::uint64_t mMovedCount = 0;
++        std::uint64_t mRolledBackCount = 0;
++        std::int64_t mDiscrepancy = 0; // moved - rolledBack - committed; 0 unless partial
++    };
++
++    struct Ledger
++    {
++        std::vector<LedgerEntry> mEntries;
++        std::uint64_t mNextSequence = 1;
++        std::uint64_t mTotalQuoted = 0;
++        std::uint64_t mTotalMoved = 0;
++        std::uint64_t mTotalRolledBack = 0;
++        std::int64_t mTotalDiscrepancy = 0;
++
++        void record(std::string kind, std::string key, std::uint64_t quoted, std::uint64_t moved,
++            std::uint64_t rolledBack, std::int64_t discrepancy)
++        {
++            LedgerEntry entry;
++            entry.mSequence = mNextSequence++;
++            entry.mKind = std::move(kind);
++            entry.mIdempotencyKey = std::move(key);
++            entry.mQuotedCount = quoted;
++            entry.mMovedCount = moved;
++            entry.mRolledBackCount = rolledBack;
++            entry.mDiscrepancy = discrepancy;
++            mEntries.push_back(std::move(entry));
++            if (mEntries.size() > sMaxLedgerEntries)
++                mEntries.erase(mEntries.begin(),
++                    mEntries.begin() + static_cast<std::ptrdiff_t>(mEntries.size() - sMaxLedgerEntries));
++            mTotalQuoted += quoted;
++            mTotalMoved += moved;
++            mTotalRolledBack += rolledBack;
++            mTotalDiscrepancy += discrepancy;
++        }
++    };
++
++    // Transaction lifecycle with double-submit fencing and ABA
++    // protection: a quote id is (epoch, sequence) and is never
++    // reused within a session; executing/aborting a terminal or
++    // stale-epoch quote refuses with a typed reason.
++    enum class QuoteState
++    {
++        Quoted,
++        Reserved, // execute claimed before veto callbacks run
++        Executing,
++        Committed,
++        Aborted,
++        Vetoed,
++        PartialRollback,
++    };
++
++    inline bool isTerminal(QuoteState state)
++    {
++        return state == QuoteState::Committed || state == QuoteState::Aborted
++            || state == QuoteState::Vetoed || state == QuoteState::PartialRollback;
++    }
++
++    inline const char* quoteStateName(QuoteState state)
++    {
++        switch (state)
++        {
++            case QuoteState::Quoted: return "quoted";
++            case QuoteState::Reserved: return "reserved";
++            case QuoteState::Executing: return "executing";
++            case QuoteState::Committed: return "committed";
++            case QuoteState::Aborted: return "aborted";
++            case QuoteState::Vetoed: return "vetoed";
++            case QuoteState::PartialRollback: return "partial-rollback";
++        }
++        return "unknown";
++    }
++
++    // Versioned capability registry. Status is honest: real =
++    // binding behind flag; flag-only = behaviour is Lua/engine
++    // fit; cut = present but do-not-use without explicit Jack
++    // un-cut; blocked = no binding, exact absent file in docs.
++    struct CapabilityInfo
++    {
++        std::string_view mName;
++        int mVersion;
++        std::string_view mStatus; // real|flag-only|cut|blocked
++    };
++
++    inline const std::vector<CapabilityInfo>& capabilityRegistry()
++    {
++        static const std::vector<CapabilityInfo> registry{
++            { "surfaces", 1, "real" }, { "drag", 1, "real" }, { "transfer", 1, "real" },
++            { "barter", 1, "real" }, { "equip", 1, "real" }, { "preview", 1, "real" },
++            { "clickCapture", 1, "real" }, { "cursorPositionUi", 1, "real" },
++            { "dragIcon", 1, "real" }, { "quickKeys", 1, "real" },
++            { "serviceSurfaces", 1, "real" }, { "companionProfit", 1, "real" },
++            { "heldFirstSwap", 1, "flag-only" }, { "headerSortPress", 1, "flag-only" },
++            { "bookFit90", 1, "flag-only" }, { "hotbarUseEquip", 1, "real" },
++            { "outfitsEquipItems", 1, "real" }, { "bagsTransfer", 1, "real" },
++            { "shopsBarterSession", 1, "real" }, { "banksTransfer", 1, "real" },
++            { "craftingCheckTransfer", 1, "real" }, { "borrowAdjust", 1, "real" },
++            { "dollRect", 1, "real" }, { "paperdollPreview", 1, "real" },
++            { "mannequinPreview", 1, "real" },
++            // Cut families: present in engine, inert, unused by
++            // packages. Un-cut is per family, explicit, recorded.
++            { "vanillaItemFilter", 1, "cut" }, { "audioSound", 1, "cut" },
++            { "fog", 1, "cut" }, { "weather", 1, "cut" }, { "magic", 1, "cut" },
++            { "mapState", 1, "real" }, { "dialogueState", 1, "real" },
++            { "journalState", 1, "real" }, { "serviceModes", 1, "real" },
++            { "countDialog", 1, "real" }, { "equippedDrag", 1, "real" },
++            { "controllerState", 1, "real" }, { "characterSheet", 1, "real" },
++            { "hudState", 1, "real" }, { "quickKeyState", 1, "real" },
++            { "windowState", 1, "real" },
++            // Revision 174 conclusive additions (new names only).
++            { "conclusiveRegistry", 1, "real" }, { "objectIdentity", 1, "real" },
++            { "transactionQuote", 1, "real" }, { "vetoEvents", 1, "real" },
++            { "virtualInventory", 1, "real" }, { "queueEpoch", 1, "real" },
++            // Blocked: no flag is set for these in capabilities;
++            // they appear here so contingency code can fail
++            // closed with an exact reason instead of guessing.
++    // Exact absent upstream files per family: ABSENT-FILES.md.
++            { "atomicTransaction", 0, "blocked" }, { "mapMarkers", 0, "blocked" },
++            { "journalQuest", 0, "blocked" }, { "dialogueTopics", 0, "blocked" },
++            { "serviceOps", 0, "blocked" }, { "bookWindow", 0, "blocked" },
++            { "quickKeyAssign", 0, "blocked" }, { "pickpocketCommit", 0, "blocked" },
++            { "controllerFocus", 0, "blocked" }, { "npcCombat", 0, "blocked" },
++            { "characterSheetData", 0, "blocked" }, { "countDialogCancel", 0, "blocked" },
++            { "ownershipWrite", 0, "blocked" }, { "losDetection", 0, "blocked" },
++        };
++        return registry;
++    }
++
++    inline const CapabilityInfo* findCapability(std::string_view name)
++    {
++        for (const CapabilityInfo& info : capabilityRegistry())
++            if (info.mName == name)
++                return &info;
++        return nullptr;
++    }
++}
++
++#endif
